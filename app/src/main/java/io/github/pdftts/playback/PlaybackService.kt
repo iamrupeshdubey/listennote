@@ -88,13 +88,17 @@ class PlaybackService : Service() {
 
         scope.launch {
             player.state.distinctUntilChanged { a, b ->
-                a.status == b.status && a.index == b.index && a.segmentCount == b.segmentCount
+                a.status == b.status && a.index == b.index && a.segmentCount == b.segmentCount && a.speed == b.speed
             }.collect { state ->
                 if (!state.hasSession) {
                     stopSelfCleanly()
                     return@collect
                 }
-                if (state.isActive) wakeLock.acquire(WAKE_LOCK_TIMEOUT_MS) else if (wakeLock.isHeld) wakeLock.release()
+                if (state.isActive) {
+                    if (!wakeLock.isHeld) wakeLock.acquire(WAKE_LOCK_TIMEOUT_MS)
+                } else if (wakeLock.isHeld) {
+                    wakeLock.release()
+                }
                 updateSession(state, documents.currentTitle)
                 showNotification(buildNotification(state, documents.currentTitle))
                 scheduleIdleStop(state)
@@ -112,6 +116,12 @@ class PlaybackService : Service() {
             ACTION_TOGGLE -> player.togglePlayPause()
             ACTION_NEXT -> player.next()
             ACTION_PREVIOUS -> player.previous()
+            ACTION_CYCLE_SPEED -> {
+                val presets = listOf(1.0f, 1.25f, 1.5f, 1.8f, 2.0f)
+                val cur = player.state.value.speed
+                val nextIdx = (presets.indexOfFirst { kotlin.math.abs(it - cur) < 0.08f } + 1) % presets.size
+                player.setSpeed(presets[nextIdx])
+            }
             ACTION_STOP -> player.stop()
         }
         if (!player.state.value.hasSession) stopSelfCleanly()
@@ -216,6 +226,13 @@ class PlaybackService : Service() {
                 else action(R.drawable.ic_play, R.string.play, ACTION_TOGGLE),
             )
             .addAction(action(R.drawable.ic_skip_next, R.string.next, ACTION_NEXT))
+            .addAction(
+                Notification.Action.Builder(
+                    null,
+                    String.format("%.2g×", state.speed),
+                    actionIntent(ACTION_CYCLE_SPEED),
+                ).build(),
+            )
             .addAction(action(R.drawable.ic_stop, R.string.stop, ACTION_STOP))
             .setStyle(
                 Notification.MediaStyle()
@@ -226,7 +243,7 @@ class PlaybackService : Service() {
     }
 
     private fun progressText(state: PlayerState): String =
-        if (state.segmentCount == 0) "" else "${(state.index + 1) * 100 / state.segmentCount}%"
+        if (state.segmentCount == 0) "" else "${(state.index + 1) * 100 / state.segmentCount}% · ${String.format("%.2g×", state.speed)}"
 
     private fun action(icon: Int, label: Int, action: String): Notification.Action =
         Notification.Action.Builder(Icon.createWithResource(this, icon), getString(label), actionIntent(action)).build()
@@ -250,6 +267,7 @@ class PlaybackService : Service() {
         private const val ACTION_TOGGLE = "io.github.pdftts.TOGGLE"
         private const val ACTION_NEXT = "io.github.pdftts.NEXT"
         private const val ACTION_PREVIOUS = "io.github.pdftts.PREVIOUS"
+        private const val ACTION_CYCLE_SPEED = "io.github.pdftts.CYCLE_SPEED"
         private const val ACTION_STOP = "io.github.pdftts.STOP"
         private const val WAKE_LOCK_TIMEOUT_MS = 30 * 60 * 1000L // re-acquired on every state change
         private const val PAUSED_TIMEOUT_MS = 30 * 60 * 1000L

@@ -1,10 +1,13 @@
 package io.github.pdftts.playback
 
 import android.content.Context
+import android.os.Build
+import android.os.PowerManager
 import android.util.Log
 import io.github.pdftts.data.Settings
 import io.github.pdftts.text.Segment
 import io.github.pdftts.text.SpeechNormalizer
+import io.github.pdftts.tts.EngineType
 import io.github.pdftts.tts.EspeakDataInstaller
 import io.github.pdftts.tts.Phonemizer
 import io.github.pdftts.tts.SpeechEngine
@@ -12,6 +15,7 @@ import io.github.pdftts.tts.VoiceCatalog
 import io.github.pdftts.tts.VoicePack
 import io.github.pdftts.tts.VoiceRef
 import io.github.pdftts.tts.VoiceRepository
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -23,6 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,6 +45,9 @@ data class PlayerState(
     val speed: Float = 1.0f,
     val voice: VoiceRef? = null,
     val errorMessage: String? = null,
+    /** Live smoothed real-time factor (synth time / audio duration). < 1.0 keeps up live. */
+    val rtf: Float? = null,
+    val slowVoiceHint: Boolean = false,
 ) {
     /** True while audio is (about to be) produced. */
     val isActive: Boolean
@@ -76,14 +84,23 @@ class ReaderPlayer(
     private val scope: CoroutineScope, // main-thread scope
 ) {
     private val synthDispatcher = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "tts-synth").apply { priority = Thread.NORM_PRIORITY + 1 }
+        Thread(r, "tts-synth").apply { priority = Thread.NORM_PRIORITY }
     }.asCoroutineDispatcher()
+    private val powerManager: PowerManager? =
+        context.getSystemService(Context.POWER_SERVICE) as? PowerManager
 
     private val _state = MutableStateFlow(PlayerState(speed = settings.speed, voice = settings.voice))
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
-    private var segments: List<Segment> = emptyList()
-    private var documentKey: String? = null
+    private val _previewingVoice = MutableStateFlow<VoiceRef?>(null)
+    val previewingVoice: StateFlow<VoiceRef?> = _previewingVoice.asStateFlow()
+    private var previewJob: Job? = null
+    private var previewOutput: PcmAudioOutput? = null
+
+    @Volatile private var segments: List<Segment> = emptyList()
+    @Volatile private var streamingSegments = false
+    @Volatile private var documentKey: String? = null
+    private val audioCache = TtsAudioCache(diskDir = File(context.cacheDir, "tts_pcm"))
     private var session: Job? = null
     private var output: PcmAudioOutput? = null
     private val paused = MutableStateFlow(false)
@@ -92,6 +109,8 @@ class ReaderPlayer(
     // Owned by the synth thread.
     private var engine: SpeechEngine? = null
     @Volatile private var loadedPackId: String? = null
+    @Volatile private var lastSampleRate: Int = 0
+    @Volatile private var lastSampleRatePackId: String? = null
 
     private val focus = AudioFocusHelper(context, object : AudioFocusHelper.Listener {
         override fun onFocusLost(transient: Boolean) {
@@ -111,10 +130,11 @@ class ReaderPlayer(
     fun segmentText(index: Int): String? = segments.getOrNull(index)?.text
 
     /** Loads a new document (stops any current playback). */
-    fun setDocument(key: String, newSegments: List<Segment>, startIndex: Int) {
+    fun setDocument(key: String, newSegments: List<Segment>, startIndex: Int, isStreaming: Boolean = false) {
         cancelSession()
         focus.abandon()
         segments = newSegments
+        streamingSegments = isStreaming
         documentKey = key
         _state.update {
             it.copy(
@@ -122,8 +142,22 @@ class ReaderPlayer(
                 index = startIndex.coerceIn(0, (newSegments.size - 1).coerceAtLeast(0)),
                 segmentCount = newSegments.size,
                 errorMessage = null,
+                slowVoiceHint = false,
             )
         }
+    }
+
+    /** Progressively appends streamed LLM chunks without interrupting active playback. */
+    fun updateStreamingSegments(key: String, updatedSegments: List<Segment>, isFinal: Boolean) {
+        if (documentKey != key) return
+        segments = updatedSegments
+        streamingSegments = !isFinal
+        _state.update { it.copy(segmentCount = updatedSegments.size) }
+    }
+
+    /** Guarantees [streamingSegments] is cleared even if streaming is cancelled or fails. */
+    fun finishStreaming(key: String) {
+        if (documentKey == key) streamingSegments = false
     }
 
     fun play() {
@@ -148,6 +182,7 @@ class ReaderPlayer(
 
     /** Ends the session (releases audio focus and the notification) but keeps the reading position. */
     fun stop() {
+        stopPreview()
         cancelSession()
         focus.abandon()
         _state.update {
@@ -157,11 +192,70 @@ class ReaderPlayer(
         }
     }
 
+    /** Plays (or toggles off) a short offline sample for any installed voice without changing the selected voice. */
+    fun previewVoice(voiceRef: VoiceRef) {
+        if (_previewingVoice.value == voiceRef) {
+            stopPreview()
+            return
+        }
+        val pack = VoiceCatalog.pack(voiceRef.packId) ?: return
+        val speaker = VoiceCatalog.speaker(voiceRef) ?: return
+        if (!voices.isInstalled(pack.id)) return
+
+        // Stop active document playback or prior preview so only one engine/AudioTrack runs.
+        if (_state.value.isActive) pause()
+        stopPreview()
+
+        val previous = previewJob
+        _previewingVoice.value = voiceRef
+        val shortName = speaker.name.substringAfter("· ").substringBefore(" (").trim()
+        val sampleText = SpeechNormalizer.normalize("Hi! This is a quick preview of $shortName in ListenNote.")
+
+        previewJob = scope.launch {
+            previous?.cancelAndJoin()
+            if (!focus.request()) {
+                _previewingVoice.value = null
+                return@launch
+            }
+            var out: PcmAudioOutput? = null
+            try {
+                val loaded = withContext(synthDispatcher) { obtainEngine(pack) }
+                val pcm = withContext(synthDispatcher) {
+                    loaded.synthesize(sampleText, voiceRef.speakerId, 1.0f)
+                }
+                if (pcm.isEmpty()) return@launch
+                out = PcmAudioOutput(loaded.sampleRate)
+                previewOutput = out
+                out.play()
+                val notPaused = MutableStateFlow(false)
+                out.write(0, pcm, 0, notPaused)
+                out.drain(notPaused)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.w(TAG, "Voice preview failed for $voiceRef", e)
+            } finally {
+                if (previewOutput === out) previewOutput = null
+                out?.release()
+                if (_previewingVoice.value == voiceRef) {
+                    _previewingVoice.value = null
+                }
+            }
+        }
+    }
+
+    fun stopPreview() {
+        previewOutput?.pause()
+        previewJob?.cancel()
+        previewJob = null
+        _previewingVoice.value = null
+    }
+
     fun seekTo(index: Int) {
         if (segments.isEmpty()) return
         val target = index.coerceIn(0, segments.lastIndex)
         if (_state.value.isActive) {
-            startSession(target)
+            startSession(target, isSeek = true)
         } else {
             cancelSession()
             _state.update { it.copy(index = target, status = PlaybackStatus.IDLE, errorMessage = null) }
@@ -188,9 +282,10 @@ class ReaderPlayer(
         if (_state.value.isActive) startSession(_state.value.index)
     }
 
-    /** Frees the model's native memory when nothing is playing (e.g. app sent to background). */
+    /** Frees native model + L1 RAM cache when idle in background (disk PCM cache stays warm). */
     fun releaseEngineIfIdle() {
         if (_state.value.hasSession) return
+        audioCache.clearMemory()
         scope.launch(synthDispatcher) {
             engine?.release()
             engine = null
@@ -200,6 +295,7 @@ class ReaderPlayer(
 
     /** Must be called when the voice files of [packId] are deleted. */
     fun onVoiceDeleted(packId: String) {
+        if (_previewingVoice.value?.packId == packId) stopPreview()
         if (_state.value.voice?.packId == packId) stop()
         scope.launch(synthDispatcher) {
             if (engine?.pack?.id == packId) {
@@ -225,7 +321,7 @@ class ReaderPlayer(
         paused.value = false
     }
 
-    private fun startSession(from: Int) {
+    private fun startSession(from: Int, isSeek: Boolean = false) {
         val voice = _state.value.voice
         val pack = voice?.let { VoiceCatalog.pack(it.packId) }
         if (voice == null || pack == null || !voices.isInstalled(pack.id)) {
@@ -237,6 +333,9 @@ class ReaderPlayer(
             return
         }
         val previous = session
+        stopPreview()
+        // Mute immediately so old audio stops the instant the user drags the slider.
+        output?.pause()
         paused.value = false
         pausedByFocusLoss = false
         val speed = _state.value.speed
@@ -249,11 +348,54 @@ class ReaderPlayer(
         }
         session = scope.launch {
             previous?.cancelAndJoin() // make sure the old AudioTrack is released first
-            runSession(from, pack, voice.speakerId, speed)
+            runSession(from, pack, voice.speakerId, speed, isSeek = isSeek)
         }
     }
 
-    private suspend fun runSession(from: Int, pack: VoicePack, speakerId: Int, speed: Float) {
+    private suspend fun runSession(
+        from: Int,
+        pack: VoicePack,
+        speakerId: Int,
+        speed: Float,
+        isSeek: Boolean = false,
+    ) {
+        // Fast path: play a cached seek target immediately without waiting for any in-flight synth call.
+        var playedCachedHead = false
+        var cachedSampleRate: Int? = null
+        val docKey = documentKey
+        val voiceRef = VoiceRef(pack.id, speakerId)
+        val cachedHead = if (isSeek && docKey != null) {
+            segments.getOrNull(from)?.let { seg ->
+                val normalized = SpeechNormalizer.normalize(seg.text)
+                if (normalized.isNotEmpty()) audioCache.get(docKey, seg.index, normalized, voiceRef, speed) else null
+            }
+        } else {
+            null
+        }
+        val knownRate = if (lastSampleRatePackId == pack.id && lastSampleRate > 0) lastSampleRate else null
+        if (cachedHead != null && cachedHead.isNotEmpty() && knownRate != null) {
+            cachedSampleRate = knownRate
+            val fastOut = PcmAudioOutput(knownRate)
+            output = fastOut
+            try {
+                val seg = segments.getOrNull(from)
+                val pauseFrames = if (seg?.endsParagraph == true) knownRate * PARAGRAPH_PAUSE_MS / 1000 else 0
+                fastOut.play()
+                fastOut.write(from, cachedHead, pauseFrames, paused)
+                fastOut.drain(paused)
+            } finally {
+                if (output === fastOut) output = null
+                fastOut.release()
+            }
+            if (from + 1 >= segments.size && !streamingSegments) {
+                focus.abandon()
+                savePosition(0)
+                _state.update { it.copy(status = PlaybackStatus.FINISHED, index = (segments.size - 1).coerceAtLeast(0)) }
+                return
+            }
+            playedCachedHead = true
+        }
+
         val engine = try {
             withContext(synthDispatcher) { obtainEngine(pack) }
         } catch (e: CancellationException) {
@@ -264,28 +406,179 @@ class ReaderPlayer(
             return
         }
 
+        if (!playedCachedHead && cachedHead != null && cachedHead.isNotEmpty() && cachedSampleRate == null) {
+            val fastOut = PcmAudioOutput(engine.sampleRate)
+            output = fastOut
+            try {
+                val seg = segments.getOrNull(from)
+                val pauseFrames = if (seg?.endsParagraph == true) engine.sampleRate * PARAGRAPH_PAUSE_MS / 1000 else 0
+                fastOut.play()
+                fastOut.write(from, cachedHead, pauseFrames, paused)
+                fastOut.drain(paused)
+            } finally {
+                if (output === fastOut) output = null
+                fastOut.release()
+            }
+            if (from + 1 >= segments.size && !streamingSegments) {
+                focus.abandon()
+                savePosition(0)
+                _state.update { it.copy(status = PlaybackStatus.FINISHED, index = (segments.size - 1).coerceAtLeast(0)) }
+                return
+            }
+            playedCachedHead = true
+        }
+
         val out = PcmAudioOutput(engine.sampleRate)
         output = out
         val paragraphPauseFrames = engine.sampleRate * PARAGRAPH_PAUSE_MS / 1000
-        val docSegments = segments
+        val useBatching = pack.engine == EngineType.KOKORO
+        val startRtf = _state.value.rtf
+        var smoothedRtf = startRtf
         try {
             coroutineScope {
                 val chunks = Channel<SynthesizedSegment>(capacity = PREFETCH_SEGMENTS)
                 val producerDone = AtomicBoolean(false) // set on the synth thread, read on main
 
-                // Producer: synthesize ahead on the synth thread.
+                // Producer: start immediately on a short first clause when seeking uncached text,
+                // then use slightly larger steady-state batches with thermal-aware pacing.
                 launch(synthDispatcher) {
-                    for (i in from until docSegments.size) {
-                        val segment = docSegments[i]
-                        val pcm = synthesizeSafely(engine, segment, speakerId, speed)
-                        chunks.send(SynthesizedSegment(i, pcm, if (segment.endsParagraph) paragraphPauseFrames else 0))
+                    var nextListIndex = if (playedCachedHead) from + 1 else from
+                    var firstAfterSeek = isSeek && !playedCachedHead
+                    var producedBatches = 0
+                    var streamWaitStartMs = 0L
+                    while (true) {
+                        // Stop burning CPU/heat the moment playback is paused once at least one chunk is ready.
+                        if (paused.value && producedBatches > 0) {
+                            paused.first { !it }
+                        }
+                        val snapshot = segments
+                        val steadyState = producedBatches >= 2 && pack.engine == EngineType.KOKORO
+                        val batch = TtsBatcher.nextBatch(
+                            snapshot,
+                            nextListIndex,
+                            enableBatching = useBatching && !firstAfterSeek,
+                            maxChars = if (steadyState) TtsBatcher.KOKORO_STEADY_MAX_CHARS else TtsBatcher.KOKORO_MAX_CHARS,
+                            maxSegments = if (steadyState) TtsBatcher.KOKORO_STEADY_MAX_SEGMENTS else TtsBatcher.KOKORO_MAX_SEGMENTS,
+                        )
+                        if (batch == null) {
+                            if (streamingSegments) {
+                                val now = System.currentTimeMillis()
+                                if (streamWaitStartMs == 0L) streamWaitStartMs = now
+                                // Safety guard: never wait forever if a stream fails to send isFinal = true.
+                                if (now - streamWaitStartMs > MAX_STREAM_WAIT_MS) {
+                                    Log.w(TAG, "Timed out waiting for more streamed segments; ending stream cleanly.")
+                                    streamingSegments = false
+                                    break
+                                }
+                                delay(120)
+                                continue
+                            }
+                            break
+                        }
+                        streamWaitStartMs = 0L
+                        val splitSeek = if (firstAfterSeek && useBatching) {
+                            TtsBatcher.splitFirstClauseForFastSeek(batch.joinedText)
+                        } else {
+                            null
+                        }
+                        firstAfterSeek = false
+                        val splitTail = splitSeek?.second
+                        if (splitSeek != null && splitTail != null) {
+                            val startNs = System.nanoTime()
+                            val headNorm = SpeechNormalizer.normalize(splitSeek.first)
+                            val headPcm = if (headNorm.isNotEmpty()) {
+                                runCatching { engine.synthesize(headNorm, voiceRef.speakerId, speed) }
+                                    .getOrDefault(FloatArray(0))
+                            } else {
+                                FloatArray(0)
+                            }
+                            if (headPcm.isNotEmpty()) {
+                                chunks.send(
+                                    SynthesizedSegment(
+                                        markers = listOf(batch.startIndex to 0L),
+                                        samples = headPcm,
+                                        silenceFrames = 0,
+                                    ),
+                                )
+                            }
+                            val tailNorm = SpeechNormalizer.normalize(splitTail)
+                            val tailPcm = if (tailNorm.isNotEmpty()) {
+                                runCatching { engine.synthesize(tailNorm, voiceRef.speakerId, speed) }
+                                    .getOrDefault(FloatArray(0))
+                            } else {
+                                FloatArray(0)
+                            }
+                            chunks.send(
+                                SynthesizedSegment(
+                                    markers = listOf(batch.startIndex to 0L),
+                                    samples = tailPcm,
+                                    silenceFrames = if (batch.endsParagraph) paragraphPauseFrames else 0,
+                                ),
+                            )
+                            // Cache the full combined seek sentence so revisiting it hits disk at ~0% CPU.
+                            val fullNorm = SpeechNormalizer.normalize(batch.joinedText)
+                            val combined = if (headPcm.isNotEmpty() && tailPcm.isNotEmpty()) {
+                                FloatArray(headPcm.size + tailPcm.size).also {
+                                    headPcm.copyInto(it, 0)
+                                    tailPcm.copyInto(it, headPcm.size)
+                                }
+                            } else if (headPcm.isNotEmpty()) headPcm else tailPcm
+                            if (fullNorm.isNotEmpty() && combined.isNotEmpty()) {
+                                audioCache.put(documentKey, batch.startIndex, fullNorm, voiceRef, speed, combined)
+                            }
+                            val elapsedSec = (System.nanoTime() - startNs) / 1_000_000_000f
+                            val audioSec = combined.size.toFloat() / engine.sampleRate.coerceAtLeast(1)
+                            if (audioSec > 0.25f) {
+                                val splitRtf = elapsedSec / audioSec
+                                if (splitRtf.isFinite() && splitRtf > 0f) {
+                                    val updatedRtf = smoothedRtf?.let { it * 0.6f + splitRtf * 0.4f } ?: splitRtf
+                                    smoothedRtf = updatedRtf
+                                    val slow = pack.engine == EngineType.KOKORO && updatedRtf > 0.95f
+                                    scope.launch { _state.update { it.copy(rtf = updatedRtf, slowVoiceHint = slow) } }
+                                }
+                            }
+                            producedBatches++
+                            nextListIndex = batch.endListIndex + 1
+                            continue
+                        }
+                        val (pcm, batchRtf, wasCacheHit) = synthesizeBatchSafely(engine, batch, voiceRef, speed)
+                        if (batchRtf != null && batchRtf.isFinite() && batchRtf > 0f) {
+                            val updatedRtf = smoothedRtf?.let { it * 0.6f + batchRtf * 0.4f } ?: batchRtf
+                            smoothedRtf = updatedRtf
+                            val slow = pack.engine == EngineType.KOKORO && updatedRtf > 0.95f
+                            scope.launch {
+                                _state.update { it.copy(rtf = updatedRtf, slowVoiceHint = slow) }
+                            }
+                        }
+                        val markers = TtsBatcher.frameMarkersForBatch(batch, pcm.size, baseFrame = 0L)
+                        chunks.send(
+                            SynthesizedSegment(
+                                markers = markers,
+                                samples = pcm,
+                                silenceFrames = if (batch.endsParagraph) paragraphPauseFrames else 0,
+                            ),
+                        )
+                        producedBatches++
+                        nextListIndex = batch.endListIndex + 1
+                        // Let CPU boost clocks relax between background Kokoro syntheses once audio is buffered ahead.
+                        if (!wasCacheHit && pack.engine == EngineType.KOKORO && producedBatches >= 2) {
+                            val bufferedAheadSec = out.framesBuffered.toFloat() / engine.sampleRate.coerceAtLeast(1)
+                            if (bufferedAheadSec >= 1.5f) {
+                                val cooldownMs = thermalCooldownMs(smoothedRtf)
+                                if (cooldownMs > 0L) delay(cooldownMs)
+                            }
+                        }
                     }
                     chunks.close()
                 }.invokeOnCompletion { producerDone.set(true) }
 
-                // Position ticker: which sentence is audible + buffering indicator.
+                // Position ticker: pauses completely while playback is paused to avoid waking the CPU.
                 val ticker = launch {
                     while (true) {
+                        if (paused.value) {
+                            _state.update { it.copy(status = PlaybackStatus.PAUSED) }
+                            paused.first { !it }
+                        }
                         val audible = out.audibleSegment()
                         _state.update { st ->
                             val status = when {
@@ -302,9 +595,38 @@ class ReaderPlayer(
                     }
                 }
 
-                out.play()
+                // On seeks, start playback right after the first clip arrives so scrubbing feels snappy.
+                val prebufferTargetFrames = if (pack.engine == EngineType.KOKORO && !isSeek) {
+                    val rtfEst = startRtf ?: 0.75f
+                    val targetSec = when {
+                        rtfEst < 0.65f -> 3
+                        rtfEst <= 0.95f -> 6
+                        else -> 10
+                    }
+                    engine.sampleRate * targetSec
+                } else {
+                    0
+                }
+                val maxPrebufferBatches = when {
+                    isSeek -> 1
+                    (startRtf ?: 0.75f) > 0.95f -> 3
+                    else -> MAX_PREBUFFER_SEGMENTS
+                }
+                val initial = mutableListOf<SynthesizedSegment>()
+                var initialFrames = 0L
                 for (chunk in chunks) {
-                    out.write(chunk.index, chunk.samples, chunk.silenceFrames, paused)
+                    initial += chunk
+                    initialFrames += chunk.samples.size + chunk.silenceFrames
+                    if (initialFrames >= prebufferTargetFrames || initial.size >= maxPrebufferBatches) break
+                }
+
+                if (paused.value) paused.first { !it }
+                out.play()
+                for (chunk in initial) {
+                    out.writeBatch(chunk.markers, chunk.samples, chunk.silenceFrames, paused)
+                }
+                for (chunk in chunks) {
+                    out.writeBatch(chunk.markers, chunk.samples, chunk.silenceFrames, paused)
                 }
                 out.drain(paused)
                 ticker.cancel()
@@ -312,7 +634,7 @@ class ReaderPlayer(
             // Reached the end of the document.
             focus.abandon()
             savePosition(0)
-            _state.update { it.copy(status = PlaybackStatus.FINISHED, index = docSegments.lastIndex) }
+            _state.update { it.copy(status = PlaybackStatus.FINISHED, index = (segments.size - 1).coerceAtLeast(0)) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -325,19 +647,56 @@ class ReaderPlayer(
         }
     }
 
-    /** One bad sentence (odd symbols, model hiccup) must not end the whole session. */
-    private fun synthesizeSafely(engine: SpeechEngine, segment: Segment, speakerId: Int, speed: Float): FloatArray {
-        val text = SpeechNormalizer.normalize(segment.text)
-        if (text.isEmpty()) return FloatArray(0)
+    private data class SynthBatchResult(val samples: FloatArray, val rtf: Float?, val fromCache: Boolean)
+
+    /** Synthesizes one batch with L1 RAM + L2 disk PCM caching and live RTF measurement. */
+    private fun synthesizeBatchSafely(
+        engine: SpeechEngine,
+        batch: SegmentBatch,
+        voiceRef: VoiceRef,
+        speed: Float,
+    ): SynthBatchResult {
+        val docKey = documentKey
+        val normalized = SpeechNormalizer.normalize(batch.joinedText)
+        if (normalized.isEmpty()) return SynthBatchResult(FloatArray(0), null, fromCache = true)
+        audioCache.get(docKey, batch.startIndex, normalized, voiceRef, speed)?.let {
+            return SynthBatchResult(it, null, fromCache = true)
+        }
         return try {
-            engine.synthesize(text, speakerId, speed)
+            val startNs = System.nanoTime()
+            val samples = engine.synthesize(normalized, voiceRef.speakerId, speed)
+            val elapsedSec = (System.nanoTime() - startNs) / 1_000_000_000f
+            val audioSec = samples.size.toFloat() / engine.sampleRate.coerceAtLeast(1)
+            val rtf = if (audioSec > 0.25f) elapsedSec / audioSec else null
+            audioCache.put(docKey, batch.startIndex, normalized, voiceRef, speed, samples)
+            SynthBatchResult(samples, rtf, fromCache = false)
         } catch (e: Exception) {
-            Log.w(TAG, "Skipping segment ${segment.index} after synthesis error", e)
-            FloatArray(0)
+            Log.w(TAG, "Skipping batch ${batch.startIndex}-${batch.endIndex} after synthesis error", e)
+            SynthBatchResult(FloatArray(0), null, fromCache = true)
         }
     }
 
-    /** Runs on the synth thread. Loads (or reuses) the engine for [pack]. */
+    /** Computes a thermal-aware pause between background Kokoro batches when audio is already buffered. */
+    private fun thermalCooldownMs(currentRtf: Float?): Long {
+        val rtf = currentRtf ?: 0.7f
+        // Never add cooldown when the phone is barely keeping up with real-time playback.
+        if (rtf > 0.85f) return 0L
+        val base = if (rtf < 0.55f) 100L else 40L
+        val thermal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching { powerManager?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE }
+                .getOrDefault(PowerManager.THERMAL_STATUS_NONE)
+        } else {
+            PowerManager.THERMAL_STATUS_NONE
+        }
+        return when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && thermal >= PowerManager.THERMAL_STATUS_SEVERE -> 450L
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && thermal >= PowerManager.THERMAL_STATUS_MODERATE -> 250L
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && thermal >= PowerManager.THERMAL_STATUS_LIGHT -> 140L
+            else -> base
+        }
+    }
+
+    /** Runs on the synth thread. Loads (or reuses) the engine for [pack], probing efficient Kokoro threads once. */
     private fun obtainEngine(pack: VoicePack): SpeechEngine {
         engine?.let { current ->
             if (current.pack.id == pack.id) return current
@@ -347,10 +706,46 @@ class ReaderPlayer(
         }
         Phonemizer.initialize(EspeakDataInstaller.ensureInstalled(context))
         val dir = voices.installDir(pack.id) ?: throw IOException("Voice is not installed")
-        return SpeechEngine.load(pack, dir, SpeechEngine.recommendedThreads(pack.engine)).also {
+        val savedThreads = settings.ttsThreads(pack.engine.name, SpeechEngine.THREAD_PROBE_VERSION)
+        val threads = savedThreads ?: resolveOptimalThreads(pack, dir)
+        return SpeechEngine.load(pack, dir, threads).also {
             engine = it
             loadedPackId = pack.id
+            lastSampleRate = it.sampleRate
+            lastSampleRatePackId = pack.id
         }
+    }
+
+    /** One-time efficiency-first thread benchmark for Kokoro (picks coolest count that beats real time). */
+    private fun resolveOptimalThreads(pack: VoicePack, dir: File): Int {
+        val candidates = SpeechEngine.probeCandidates(pack.engine)
+        if (candidates.size < 2) return SpeechEngine.recommendedThreads(pack.engine)
+        val defaultThreads = SpeechEngine.recommendedThreads(pack.engine)
+        val probeText = "This quick check selects the coolest smooth voice setting for your phone."
+        val speakerId = pack.speakers.firstOrNull()?.id ?: 0
+        val measurements = mutableListOf<Pair<Int, Float>>()
+        for (threads in candidates) {
+            val rtf = runCatching {
+                val probeEngine = SpeechEngine.load(pack, dir, threads)
+                try {
+                    // One short warm-up run so graph/allocator init doesn't skew timing.
+                    probeEngine.synthesize("Hello.", speakerId, 1.0f)
+                    val t0 = System.nanoTime()
+                    val pcm = probeEngine.synthesize(probeText, speakerId, 1.0f)
+                    val elapsedSec = (System.nanoTime() - t0) / 1_000_000_000f
+                    val audioSec = pcm.size.toFloat() / probeEngine.sampleRate.coerceAtLeast(1)
+                    if (audioSec > 0.25f) elapsedSec / audioSec else Float.NaN
+                } finally {
+                    probeEngine.release()
+                }
+            }.getOrNull() ?: continue
+            Log.i(TAG, "Kokoro efficiency probe: $threads threads -> RTF=${"%.2f".format(rtf)}")
+            if (rtf.isFinite() && rtf > 0f) measurements += threads to rtf
+        }
+        val bestThreads = SpeechEngine.pickEfficientThreads(measurements, defaultThreads)
+        Log.i(TAG, "Kokoro selected $bestThreads threads (target RTF <= ${SpeechEngine.EFFICIENT_RTF_TARGET})")
+        settings.saveTtsThreads(pack.engine.name, bestThreads, SpeechEngine.THREAD_PROBE_VERSION)
+        return bestThreads
     }
 
     private fun fail(message: String) {
@@ -365,14 +760,20 @@ class ReaderPlayer(
         settings.savePosition(key, index)
     }
 
-    private class SynthesizedSegment(val index: Int, val samples: FloatArray, val silenceFrames: Int)
+    private class SynthesizedSegment(
+        val markers: List<Pair<Int, Long>>,
+        val samples: FloatArray,
+        val silenceFrames: Int,
+    )
 
     companion object {
         private const val TAG = "ReaderPlayer"
         const val MIN_SPEED = 0.5f
         const val MAX_SPEED = 2.0f
         private const val PREFETCH_SEGMENTS = 3
+        private const val MAX_PREBUFFER_SEGMENTS = 2
+        private const val MAX_STREAM_WAIT_MS = 15_000L
         private const val PARAGRAPH_PAUSE_MS = 350
-        private const val TICK_MS = 80L
+        private const val TICK_MS = 150L
     }
 }

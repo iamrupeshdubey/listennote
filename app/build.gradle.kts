@@ -200,6 +200,10 @@ dependencies {
     implementation(libs.pdfbox.android)
     // tar.bz2 extraction for voice packs (Apache-2.0).
     implementation(libs.commons.compress)
+    // HTML article extraction for shared web URLs (MIT).
+    implementation(libs.jsoup)
+    // On-device LLM inference for .litertlm models (Apache-2.0).
+    implementation(libs.litertlm.android)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 

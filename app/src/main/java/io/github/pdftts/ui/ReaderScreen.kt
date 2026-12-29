@@ -3,6 +3,11 @@ package io.github.pdftts.ui
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,40 +19,37 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,10 +57,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,25 +75,35 @@ import io.github.pdftts.data.LoadedDocument
 import io.github.pdftts.playback.PlaybackStatus
 import io.github.pdftts.playback.PlayerState
 import io.github.pdftts.playback.ReaderPlayer
+import io.github.pdftts.text.RewriteMode
 import io.github.pdftts.tts.PackState
 import io.github.pdftts.tts.VoiceCatalog
 import io.github.pdftts.tts.VoiceRef
 import kotlin.math.roundToInt
 
-/** Main screen: open a PDF, see its text with the current sentence highlighted, control playback. */
+/**
+ * Editorial Now Playing screen: serif header, subtle animated waveform,
+ * Smart/Full/Briefing mode pills, Chapter & Bookmark drawers, synchronized
+ * sentence highlight, and commute-friendly transport controls.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReaderScreen(viewModel: MainViewModel, onOpenVoices: () -> Unit) {
+fun ReaderScreen(
+    viewModel: MainViewModel,
+    onOpenVoices: () -> Unit,
+    onOpenLibrary: () -> Unit,
+) {
     val documentState by viewModel.documentState.collectAsStateWithLifecycle()
     val player by viewModel.playerState.collectAsStateWithLifecycle()
     val packStates by viewModel.packStates.collectAsStateWithLifecycle()
     val installedVoices = remember(packStates) { viewModel.installedVoices() }
-    val snackbar = remember { SnackbarHostState() }
 
     val openPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.openDocument(uri)
     }
-    // Android 13+: the playback notification (with its controls) needs permission. Reading works without it.
+
+    var showChapters by remember { mutableStateOf(false) }
+    var showBookmarks by remember { mutableStateOf(false) }
     var askedNotifications by rememberSaveable { mutableStateOf(false) }
     val notificationPermission =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -100,121 +115,251 @@ fun ReaderScreen(viewModel: MainViewModel, onOpenVoices: () -> Unit) {
         viewModel.togglePlayPause()
     }
 
-    LaunchedEffect(Unit) { viewModel.messages.collect { snackbar.showSnackbar(it) } }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = (documentState as? DocumentState.Ready)?.document?.title
-                            ?: stringResource(R.string.app_name),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                actions = {
-                    IconButton(onClick = { openPdf.launch(arrayOf("application/pdf")) }) {
-                        Icon(painterResource(R.drawable.ic_folder_open), stringResource(R.string.open_pdf))
-                    }
-                    IconButton(onClick = onOpenVoices) {
-                        Icon(painterResource(R.drawable.ic_voice), stringResource(R.string.voices))
-                    }
-                },
+    Column(Modifier.fillMaxSize()) {
+        when (val state = documentState) {
+            DocumentState.None -> EmptyPlayerState(
+                onOpenPdf = { openPdf.launch(arrayOf("application/pdf")) },
+                onOpenLibrary = onOpenLibrary,
             )
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            if (installedVoices.isEmpty()) NoVoiceBanner(onOpenVoices)
+            is DocumentState.Loading -> LoadingPlayerState(state, onCancel = viewModel::cancelProcessing)
+            is DocumentState.Error -> ErrorPlayerState(
+                message = state.message,
+                onOpenPdf = { openPdf.launch(arrayOf("application/pdf")) },
+                onDismiss = viewModel::dismissDocumentError,
+            )
+            is DocumentState.Ready -> {
+                val doc = state.document
+                val isBookmarked = doc.bookmarks.any { it.segmentIndex == player.index }
 
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                when (val state = documentState) {
-                    DocumentState.None -> EmptyState(
-                        lastDocument = remember { viewModel.lastDocument() },
-                        onOpen = { openPdf.launch(arrayOf("application/pdf")) },
-                        onResume = { viewModel.openDocument(it) },
-                    )
-                    is DocumentState.Loading -> LoadingState(state)
-                    is DocumentState.Error -> ErrorState(
-                        message = state.message,
-                        onOpen = { openPdf.launch(arrayOf("application/pdf")) },
-                        onDismiss = viewModel::dismissDocumentError,
-                    )
-                    is DocumentState.Ready -> DocumentText(state.document, player, onSeek = viewModel::seekTo)
+                // Compact editorial header
+                Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            SourceBadge(doc.sourceType, doc.sourceLabel)
+                            Spacer(Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (doc.usedLlm) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                modifier = Modifier.weight(1f, fill = false),
+                            ) {
+                                Text(
+                                    text = if (doc.usedLlm) "AI · ${doc.engineLabel}" else doc.engineLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (doc.usedLlm) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = if (!doc.usedLlm && doc.engineLabel.contains("fallback")) 2 else 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                )
+                            }
+                            if (player.status == PlaybackStatus.PLAYING) {
+                                Spacer(Modifier.width(8.dp))
+                                MiniWaveform(Modifier.height(14.dp))
+                            }
+                            Spacer(Modifier.weight(1f))
+                            IconButton(
+                                onClick = { showChapters = true },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_chapters),
+                                    contentDescription = stringResource(R.string.chapters),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { showBookmarks = true },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    painterResource(
+                                        if (doc.bookmarks.isNotEmpty()) R.drawable.ic_bookmark
+                                        else R.drawable.ic_bookmark_outline,
+                                    ),
+                                    contentDescription = stringResource(R.string.bookmarks),
+                                    tint = if (doc.bookmarks.isNotEmpty()) MaterialTheme.colorScheme.tertiary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = doc.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RewriteMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = doc.mode == mode,
+                                    onClick = { viewModel.switchMode(mode) },
+                                    label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) },
+                                )
+                            }
+                        }
+                    }
                 }
-            }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            val ready = documentState as? DocumentState.Ready
-            if (ready != null) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    DocumentText(doc, player, onSeek = viewModel::seekTo)
+                }
+
                 ControlPanel(
-                    document = ready.document,
+                    document = doc,
                     player = player,
+                    isBookmarked = isBookmarked,
                     installedVoices = installedVoices,
                     onPlayPause = onPlayPause,
-                    onStop = viewModel::stop,
-                    onNext = viewModel::next,
-                    onPrevious = viewModel::previous,
+                    onSkipBack = { viewModel.skipBy(-3) },
+                    onSkipForward = { viewModel.skipBy(3) },
+                    onToggleBookmark = { viewModel.toggleBookmark(player.index) },
                     onSeek = viewModel::seekTo,
                     onSpeed = viewModel::setSpeed,
                     onVoice = viewModel::setVoice,
                     onManageVoices = onOpenVoices,
                 )
+
+                if (showChapters) {
+                    ModalBottomSheet(onDismissRequest = { showChapters = false }) {
+                        SheetHeader("Sections", "${doc.sections.size} detected")
+                        if (doc.sections.isEmpty()) {
+                            Text(
+                                "No formal section headings detected in this document.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                            )
+                        } else {
+                            LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
+                                items(doc.sections) { section ->
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                viewModel.seekTo(section.segmentIndex)
+                                                showChapters = false
+                                            }
+                                            .padding(horizontal = 24.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            section.title,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            "p.${section.page + 1}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (showBookmarks) {
+                    ModalBottomSheet(onDismissRequest = { showBookmarks = false }) {
+                        SheetHeader("Bookmarks", "${doc.bookmarks.size} saved")
+                        if (doc.bookmarks.isEmpty()) {
+                            Text(
+                                "Tap the bookmark icon while commuting to flag formulas or paragraphs to review later.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                            )
+                        } else {
+                            LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
+                                items(doc.bookmarks, key = { it.id }) { bm ->
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                viewModel.seekTo(bm.segmentIndex)
+                                                showBookmarks = false
+                                            }
+                                            .padding(horizontal = 24.dp, vertical = 12.dp),
+                                    ) {
+                                        Text(
+                                            "Page ${bm.page + 1} · Sentence ${bm.segmentIndex + 1}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.tertiary,
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            bm.snippet,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    HorizontalDivider(
+                                        Modifier.padding(horizontal = 24.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun NoVoiceBanner(onOpenVoices: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+private fun SheetHeader(title: String, subtitle: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.no_voice_installed), Modifier.weight(1f))
-            Button(onClick = onOpenVoices) { Text(stringResource(R.string.get_voices)) }
-        }
+        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun EmptyState(
-    lastDocument: Pair<android.net.Uri, String>?,
-    onOpen: () -> Unit,
-    onResume: (android.net.Uri) -> Unit,
-) {
+private fun EmptyPlayerState(onOpenPdf: () -> Unit, onOpenLibrary: () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(
-            painterResource(R.drawable.ic_folder_open), null,
-            Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary,
-        )
-        Spacer(Modifier.height(16.dp))
+        Box(
+            Modifier.size(72.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_headphones),
+                null,
+                Modifier.size(34.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Spacer(Modifier.height(20.dp))
+        Text("Nothing playing yet", style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(8.dp))
         Text(
             stringResource(R.string.empty_hint),
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(24.dp))
-        Button(onClick = onOpen) { Text(stringResource(R.string.open_pdf)) }
-        if (lastDocument != null) {
-            Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = { onResume(lastDocument.first) }) {
-                Text(
-                    stringResource(R.string.continue_reading, lastDocument.second),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
+        Button(onClick = onOpenPdf) { Text(stringResource(R.string.open_pdf)) }
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = onOpenLibrary) { Text("Browse offline queue") }
     }
 }
 
 @Composable
-private fun LoadingState(state: DocumentState.Loading) {
+private fun LoadingPlayerState(state: DocumentState.Loading, onCancel: () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.Center,
@@ -223,20 +368,28 @@ private fun LoadingState(state: DocumentState.Loading) {
         if (state.pageCount > 0) {
             LinearProgressIndicator(
                 progress = { state.pagesDone.toFloat() / state.pageCount },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
             )
-            Spacer(Modifier.height(12.dp))
-            Text(stringResource(R.string.extracting_pages, state.pagesDone, state.pageCount))
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "${state.label} (${state.pagesDone}/${state.pageCount})",
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+            )
         } else {
             CircularProgressIndicator()
-            Spacer(Modifier.height(12.dp))
-            Text(stringResource(R.string.opening))
+            Spacer(Modifier.height(14.dp))
+            Text(state.label, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+        }
+        Spacer(Modifier.height(20.dp))
+        OutlinedButton(onClick = onCancel) {
+            Text(stringResource(R.string.cancel))
         }
     }
 }
 
 @Composable
-private fun ErrorState(message: String, onOpen: () -> Unit, onDismiss: () -> Unit) {
+private fun ErrorPlayerState(message: String, onOpenPdf: () -> Unit, onDismiss: () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.Center,
@@ -246,18 +399,18 @@ private fun ErrorState(message: String, onOpen: () -> Unit, onDismiss: () -> Uni
         Spacer(Modifier.height(24.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.dismiss)) }
-            Button(onClick = onOpen) { Text(stringResource(R.string.open_another)) }
+            Button(onClick = onOpenPdf) { Text(stringResource(R.string.open_another)) }
         }
     }
 }
 
-/** The document as a list of sentences; the audible one is highlighted and kept on screen. Tap to jump. */
 @Composable
 private fun DocumentText(document: LoadedDocument, player: PlayerState, onSeek: (Int) -> Unit) {
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (player.index - 2).coerceAtLeast(0))
     val current = player.index
+    val bookmarkedSet = remember(document.bookmarks) { document.bookmarks.map { it.segmentIndex }.toSet() }
+    val headingSet = remember(document.sections) { document.sections.map { it.segmentIndex }.toSet() }
 
-    // Follow the reading position, unless the user is scrolling around.
     LaunchedEffect(current) {
         if (listState.isScrollInProgress) return@LaunchedEffect
         val visible = listState.layoutInfo.visibleItemsInfo
@@ -268,53 +421,85 @@ private fun DocumentText(document: LoadedDocument, player: PlayerState, onSeek: 
 
     LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
         if (document.pagesWithoutText > 0) {
             item(key = "warning") {
-                Text(
-                    stringResource(R.string.pages_without_text, document.pagesWithoutText, document.pageCount),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(bottom = 12.dp),
-                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.pages_without_text, document.pagesWithoutText, document.pageCount),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
             }
         }
-        itemsIndexed(document.segments, key = { _, s -> s.index }) { _, segment ->
+        itemsIndexed(document.segments, key = { _, s -> s.index }) { listIdx, segment ->
             val isCurrent = segment.index == current
-            val pageBreak = segment.index > 0 && document.segments[segment.index - 1].page != segment.page
+            val isHeading = segment.index in headingSet
+            val isBookmarked = segment.index in bookmarkedSet
+            val pageBreak = listIdx > 0 && document.segments[listIdx - 1].page != segment.page
             if (pageBreak) PageDivider(segment.page)
-            Text(
-                text = segment.text,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (isCurrent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
+            Row(
+                Modifier
                     .fillMaxWidth()
-                    .background(
-                        if (isCurrent) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent,
-                        RoundedCornerShape(6.dp),
-                    )
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isCurrent) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                     .clickable { onSeek(segment.index) }
-                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                    .padding(horizontal = 10.dp, vertical = if (isHeading) 8.dp else 5.dp)
                     .padding(bottom = if (segment.endsParagraph) 10.dp else 0.dp),
-            )
+                verticalAlignment = Alignment.Top,
+            ) {
+                Text(
+                    text = segment.text,
+                    style = if (isHeading) {
+                        MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif)
+                    } else {
+                        MaterialTheme.typography.bodyLarge
+                    },
+                    fontWeight = when {
+                        isCurrent -> FontWeight.SemiBold
+                        isHeading -> FontWeight.SemiBold
+                        else -> FontWeight.Normal
+                    },
+                    color = when {
+                        isCurrent -> MaterialTheme.colorScheme.onPrimaryContainer
+                        isHeading -> MaterialTheme.colorScheme.onBackground
+                        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f)
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                if (isBookmarked) {
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        painterResource(R.drawable.ic_bookmark),
+                        contentDescription = "Bookmarked",
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(16.dp).padding(top = 2.dp),
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun PageDivider(page: Int) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        HorizontalDivider(Modifier.weight(1f))
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
         Text(
             stringResource(R.string.page_n, page + 1),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.outline,
-            modifier = Modifier.padding(horizontal = 8.dp),
+            modifier = Modifier.padding(horizontal = 10.dp),
         )
-        HorizontalDivider(Modifier.weight(1f))
+        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
@@ -322,29 +507,33 @@ private fun PageDivider(page: Int) {
 private fun ControlPanel(
     document: LoadedDocument,
     player: PlayerState,
+    isBookmarked: Boolean,
     installedVoices: List<VoiceRef>,
     onPlayPause: () -> Unit,
-    onStop: () -> Unit,
-    onNext: () -> Unit,
-    onPrevious: () -> Unit,
+    onSkipBack: () -> Unit,
+    onSkipForward: () -> Unit,
+    onToggleBookmark: () -> Unit,
     onSeek: (Int) -> Unit,
     onSpeed: (Float) -> Unit,
     onVoice: (VoiceRef) -> Unit,
     onManageVoices: () -> Unit,
 ) {
     val segments = document.segments
-    // Cumulative character counts for a time-remaining estimate (~15 chars/s at 1x for these voices).
     val charsBefore = remember(document) {
         val acc = IntArray(segments.size + 1)
         segments.forEachIndexed { i, s -> acc[i + 1] = acc[i] + s.text.length }
         acc
     }
 
-    Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 4.dp,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
             StatusLine(player)
 
-            // --- progress / seek ---
             var dragging by remember { mutableStateOf<Float?>(null) }
             val lastIndex = (segments.size - 1).coerceAtLeast(1)
             Slider(
@@ -362,74 +551,153 @@ private fun ControlPanel(
                 (charsBefore.last() - charsBefore[shownIndex]) / (CHARS_PER_SECOND * player.speed)
             Row(Modifier.fillMaxWidth()) {
                 Text(
-                    stringResource(R.string.page_of, segments[shownIndex].page + 1, document.pageCount),
+                    if (document.pageCount > 1) {
+                        stringResource(R.string.page_of, segments[shownIndex].page + 1, document.pageCount)
+                    } else {
+                        "Part ${shownIndex + 1} of ${segments.size}"
+                    },
                     style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
                     "${(shownIndex + 1) * 100 / segments.size}% · ${formatDuration(remainingSeconds.toInt())} left",
                     style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
-            // --- transport ---
+            Spacer(Modifier.height(6.dp))
             Row(
-                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onStop) { Icon(painterResource(R.drawable.ic_stop), stringResource(R.string.stop)) }
-                IconButton(onClick = onPrevious) {
+                IconButton(onClick = onToggleBookmark) {
+                    Icon(
+                        painterResource(
+                            if (isBookmarked) R.drawable.ic_bookmark else R.drawable.ic_bookmark_outline,
+                        ),
+                        contentDescription = stringResource(R.string.bookmark_moment),
+                        tint = if (isBookmarked) MaterialTheme.colorScheme.tertiary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = onSkipBack) {
                     Icon(painterResource(R.drawable.ic_skip_previous), stringResource(R.string.previous))
                 }
                 val busy = player.status == PlaybackStatus.LOADING_VOICE
                 FilledIconButton(
                     onClick = onPlayPause,
                     modifier = Modifier.size(64.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(),
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
                 ) {
                     when {
                         busy -> CircularProgressIndicator(
-                            Modifier.size(28.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 3.dp,
+                            Modifier.size(26.dp),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 3.dp,
                         )
                         player.isActive -> Icon(
-                            painterResource(R.drawable.ic_pause), stringResource(R.string.pause), Modifier.size(36.dp),
+                            painterResource(R.drawable.ic_pause),
+                            stringResource(R.string.pause),
+                            Modifier.size(32.dp),
                         )
                         else -> Icon(
-                            painterResource(R.drawable.ic_play), stringResource(R.string.play), Modifier.size(36.dp),
+                            painterResource(R.drawable.ic_play),
+                            stringResource(R.string.play),
+                            Modifier.size(32.dp),
                         )
                     }
                 }
-                IconButton(onClick = onNext) {
+                IconButton(onClick = onSkipForward) {
                     Icon(painterResource(R.drawable.ic_skip_next), stringResource(R.string.next))
                 }
-                Spacer(Modifier.width(48.dp)) // balances the stop button
+                SpeedCycleButton(player.speed, onSpeed)
             }
 
-            // --- voice + speed ---
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                VoicePicker(player.voice, installedVoices, onVoice, onManageVoices, Modifier.weight(1f))
-                Spacer(Modifier.width(12.dp))
-                SpeedControl(player.speed, onSpeed, Modifier.weight(1f))
-            }
+            Spacer(Modifier.height(6.dp))
+            VoicePicker(player.voice, installedVoices, onVoice, onManageVoices, Modifier.fillMaxWidth())
         }
     }
 }
 
 @Composable
+internal fun MiniWaveform(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "wave")
+    val bars = listOf(0.35f, 0.9f, 0.55f, 0.75f).mapIndexed { i, peak ->
+        transition.animateFloat(
+            initialValue = 0.25f,
+            targetValue = peak,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 360 + i * 90),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "bar$i",
+        )
+    }
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        bars.forEach { frac ->
+            Box(
+                Modifier
+                    .width(3.dp)
+                    .height((14f * frac.value).dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpeedCycleButton(speed: Float, onSpeed: (Float) -> Unit) {
+    val presets = listOf(0.8f, 1.0f, 1.25f, 1.5f, 1.8f, 2.0f)
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        onClick = {
+            val nextIdx = (presets.indexOfFirst { kotlin.math.abs(it - speed) < 0.08f } + 1) % presets.size
+            onSpeed(presets[nextIdx])
+        },
+    ) {
+        Text(
+            text = stringResource(R.string.speed_value, speed),
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
 private fun StatusLine(player: PlayerState) {
-    val text = when (player.status) {
-        PlaybackStatus.LOADING_VOICE -> stringResource(R.string.status_loading_voice)
-        PlaybackStatus.BUFFERING -> stringResource(R.string.status_buffering)
-        PlaybackStatus.FINISHED -> stringResource(R.string.status_finished)
-        PlaybackStatus.ERROR -> player.errorMessage ?: stringResource(R.string.status_error)
+    val text = when {
+        player.status == PlaybackStatus.LOADING_VOICE -> stringResource(R.string.status_loading_voice)
+        player.status == PlaybackStatus.BUFFERING -> {
+            if (player.slowVoiceHint) "Buffering… Tip: switch to Piper for instant speed on this device"
+            else stringResource(R.string.status_buffering)
+        }
+        player.status == PlaybackStatus.FINISHED -> stringResource(R.string.status_finished)
+        player.status == PlaybackStatus.ERROR -> player.errorMessage ?: stringResource(R.string.status_error)
+        player.status == PlaybackStatus.PLAYING && player.slowVoiceHint ->
+            "Kokoro is slower than real-time here — Piper gives zero-lag playback"
         else -> null
     } ?: return
     Text(
         text,
         style = MaterialTheme.typography.bodySmall,
-        color = if (player.status == PlaybackStatus.ERROR) MaterialTheme.colorScheme.error
-        else MaterialTheme.colorScheme.onSurfaceVariant,
+        color = when {
+            player.status == PlaybackStatus.ERROR -> MaterialTheme.colorScheme.error
+            player.slowVoiceHint -> MaterialTheme.colorScheme.tertiary
+            else -> MaterialTheme.colorScheme.primary
+        },
         modifier = Modifier.padding(bottom = 2.dp),
     )
 }
@@ -444,12 +712,18 @@ private fun VoicePicker(
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box(modifier) {
-        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
-            Icon(painterResource(R.drawable.ic_voice), null, Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
+        OutlinedButton(
+            onClick = { expanded = true },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(painterResource(R.drawable.ic_voice), null, Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
             Text(
                 selected?.let { VoiceCatalog.speaker(it)?.name } ?: stringResource(R.string.choose_voice),
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelLarge,
             )
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -480,29 +754,6 @@ private fun VoicePicker(
     }
 }
 
-@Composable
-private fun SpeedControl(speed: Float, onSpeed: (Float) -> Unit, modifier: Modifier = Modifier) {
-    var dragging by remember { mutableFloatStateOf(Float.NaN) }
-    val shown = if (dragging.isNaN()) speed else dragging
-    Column(modifier) {
-        Text(
-            stringResource(R.string.speed_value, shown),
-            style = MaterialTheme.typography.labelMedium,
-        )
-        Slider(
-            value = shown,
-            onValueChange = { dragging = (it * 10).roundToInt() / 10f },
-            onValueChangeFinished = {
-                if (!dragging.isNaN()) onSpeed(dragging)
-                dragging = Float.NaN
-            },
-            valueRange = ReaderPlayer.MIN_SPEED..ReaderPlayer.MAX_SPEED,
-            steps = ((ReaderPlayer.MAX_SPEED - ReaderPlayer.MIN_SPEED) * 10).roundToInt() - 1,
-            modifier = Modifier.semantics { contentDescription = "Reading speed" },
-        )
-    }
-}
-
 private const val CHARS_PER_SECOND = 15f
 
 private fun formatDuration(totalSeconds: Int): String {
@@ -515,7 +766,6 @@ private fun formatDuration(totalSeconds: Int): String {
     }
 }
 
-/** Shows how a [PackState] reads in the UI; shared with the voices screen. */
 internal fun PackState.label(): String = when (this) {
     PackState.NotInstalled -> "Not installed"
     is PackState.Downloading -> fraction?.let { "Downloading… ${(it * 100).roundToInt()}%" } ?: "Downloading…"

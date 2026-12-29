@@ -23,6 +23,8 @@ object PdfTextCleaner {
     private val blankLines = Regex("""\n\s*\n""")
     private const val MAX_HEADER_CHARS = 70
     private val sentenceEnd = Regex("""[.!?:;"”’)\]]$""")
+    private val digitsRegex = Regex("""\d+""")
+    private val listMarkerRegex = Regex("""^\(?\d{1,3}[.)]\s.*""")
 
     /**
      * Cleans all pages of a document at once (needed to detect running headers
@@ -62,7 +64,7 @@ object PdfTextCleaner {
 
     /** Key used to compare header/footer lines across pages: digits are ignored ("Page 3" == "Page 4"). */
     private fun headerKey(line: String): String =
-        line.lowercase().replace(Regex("""\d+"""), "#").trim()
+        line.lowercase().replace(digitsRegex, "#").trim()
 
     /**
      * A line that is the first or last line of a page on at least 3 pages and
@@ -125,7 +127,7 @@ object PdfTextCleaner {
         sb.length >= 2 && sb[sb.length - 1] == '-' && sb[sb.length - 2].isLetter()
 
     private fun isListMarker(line: String): Boolean =
-        line.startsWith("•") || line.startsWith("- ") || line.matches(Regex("""^\(?\d{1,3}[.)]\s.*"""))
+        line.startsWith("•") || line.startsWith("- ") || listMarkerRegex.matches(line)
 
     private fun typicalLineLength(lines: List<String>): Int {
         val lengths = lines.map { it.length }.filter { it >= 20 }.sorted()

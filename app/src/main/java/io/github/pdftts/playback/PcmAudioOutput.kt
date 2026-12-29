@@ -24,8 +24,8 @@ class PcmAudioOutput(val sampleRate: Int) {
         val minBytes = AudioTrack.getMinBufferSize(
             sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT,
         )
-        // ~0.5 s of device-side buffering: smooth playback, but still a short highlight lag.
-        val bufferBytes = maxOf(minBytes, sampleRate * 4 / 2)
+        // ~1.5 s of device-side buffering to avoid micro-underruns between short sentences on Kokoro.
+        val bufferBytes = maxOf(minBytes, sampleRate * 4 * 3 / 2)
         AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -47,6 +47,7 @@ class PcmAudioOutput(val sampleRate: Int) {
 
     private var framesWritten = 0L
     private val markers = ArrayDeque<Pair<Int, Long>>() // (segment index, first frame)
+    private var silenceBuffer = FloatArray(0)
 
     /** Frames actually played so far (the head position is an unsigned 32-bit counter). */
     val framesPlayed: Long get() = track.playbackHeadPosition.toLong() and 0xFFFF_FFFFL
@@ -67,9 +68,29 @@ class PcmAudioOutput(val sampleRate: Int) {
      * Suspends while [paused] is true and while the device buffer is full.
      */
     suspend fun write(segmentIndex: Int, samples: FloatArray, silenceFrames: Int, paused: StateFlow<Boolean>) {
-        markers.addLast(segmentIndex to framesWritten)
+        writeBatch(listOf(segmentIndex to framesWritten), samples, silenceFrames, paused)
+    }
+
+    /** Queues a batched multi-sentence clip while registering per-sentence highlight markers. */
+    suspend fun writeBatch(
+        segmentMarkers: List<Pair<Int, Long>>,
+        samples: FloatArray,
+        silenceFrames: Int,
+        paused: StateFlow<Boolean>,
+    ) {
+        val base = framesWritten
+        if (segmentMarkers.isEmpty()) {
+            markers.addLast(0 to base)
+        } else {
+            segmentMarkers.forEach { (idx, offset) ->
+                markers.addLast(idx to (base + offset))
+            }
+        }
         writeFully(samples, paused)
-        if (silenceFrames > 0) writeFully(FloatArray(silenceFrames), paused)
+        if (silenceFrames > 0) {
+            if (silenceBuffer.size != silenceFrames) silenceBuffer = FloatArray(silenceFrames)
+            writeFully(silenceBuffer, paused)
+        }
     }
 
     private suspend fun writeFully(samples: FloatArray, paused: StateFlow<Boolean>) {

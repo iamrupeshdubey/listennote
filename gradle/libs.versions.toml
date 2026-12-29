@@ -1,13 +1,15 @@
 [versions]
 agp = "8.13.2"
-kotlin = "2.2.21"
+kotlin = "2.4.0"
 coreKtx = "1.17.0"
 activityCompose = "1.11.0"
 lifecycle = "2.9.4"
 composeBom = "2025.10.01"
-coroutines = "1.10.2"
+coroutines = "1.11.0"
 pdfboxAndroid = "2.0.27.0"
 commonsCompress = "1.28.0"
+jsoup = "1.18.3"
+litertLm = "0.21.0"
 junit = "4.13.2"
 pdfboxDesktop = "2.0.37"
 
@@ -25,6 +27,8 @@ kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 pdfbox-android = { group = "com.tom-roush", name = "pdfbox-android", version.ref = "pdfboxAndroid" }
 commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
+jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
+litertlm-android = { group = "com.google.ai.edge.litertlm", name = "litertlm-android", version.ref = "litertLm" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 # Desktop PDFBox (same 2.0 code line as PdfBox-Android) to test the text pipeline on the JVM.
 pdfbox-desktop = { group = "org.apache.pdfbox", name = "pdfbox", version.ref = "pdfboxDesktop" }

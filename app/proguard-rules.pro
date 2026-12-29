@@ -4,6 +4,10 @@
 -keep class com.k2fsa.sherpa.onnx.** { *; }
 -keep class com.github.csukuangfj.piper.phonemize.** { *; }
 
+# --- LiteRT-LM --------------------------------------------------------------
+-keep class com.google.ai.edge.litertlm.** { *; }
+-dontwarn com.google.ai.edge.litertlm.**
+
 # --- PdfBox-Android ---------------------------------------------------------
 # Optional JPEG2000 decoder is not bundled; text extraction never needs it.
 -dontwarn com.gemalto.jp2.**

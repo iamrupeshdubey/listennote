@@ -3,6 +3,7 @@ package io.github.pdftts.tts
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import io.github.pdftts.download.DownloadService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +78,7 @@ class VoiceRepository(
                         throw IOException("Not enough storage: about ${needed / (1024 * 1024)} MB free space needed")
                     }
                     setState(pack.id, PackState.Downloading(0, pack.downloadSizeMb * 1024L * 1024L))
+                    DownloadService.ensureRunning(context)
                     val archive = downloadArchive(pack)
                     setState(pack.id, PackState.Installing)
                     archive.inputStream().use { install(it, expectedPackId = pack.id) }
@@ -197,14 +199,17 @@ class VoiceRepository(
                                 val buffer = ByteArray(1 shl 16)
                                 var written = offset
                                 var lastReport = 0L
+                                var lastReportMs = 0L
                                 while (true) {
                                     ctx.ensureActive()
                                     val n = input.read(buffer)
                                     if (n < 0) break
                                     out.write(buffer, 0, n)
                                     written += n
-                                    if (written - lastReport > 256 * 1024) {
+                                    val now = System.currentTimeMillis()
+                                    if (written - lastReport > 256 * 1024 && now - lastReportMs >= 250L) {
                                         lastReport = written
+                                        lastReportMs = now
                                         setState(pack.id, PackState.Downloading(written, total))
                                     }
                                 }

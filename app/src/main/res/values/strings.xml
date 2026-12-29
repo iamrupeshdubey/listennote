@@ -1,17 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PDF Reader Aloud</string>
+    <string name="app_name">ListenNote</string>
+
+    <string name="tab_library">Library</string>
+    <string name="tab_player">Listen</string>
+    <string name="tab_voices">Voices &amp; AI</string>
 
     <string name="open_pdf">Open PDF</string>
-    <string name="open_another">Open another PDF</string>
-    <string name="voices">Voices</string>
+    <string name="open_another">Open another</string>
+    <string name="paste_link_or_text">Paste link or text</string>
+    <string name="voices">Voices &amp; AI</string>
     <string name="back">Back</string>
     <string name="dismiss">Dismiss</string>
-    <string name="empty_hint">Open a PDF and it will be read aloud with an on-device neural voice. Nothing is uploaded anywhere.</string>
+    <string name="empty_hint">Share a research paper, web article, or technical doc to ListenNote and hear it offline with a natural neural voice.</string>
     <string name="continue_reading">Continue: %1$s</string>
     <string name="opening">Opening…</string>
     <string name="extracting_pages">Extracting text: page %1$d of %2$d</string>
-    <string name="pages_without_text">%1$d of %2$d pages contain no selectable text (probably scanned images) and will be skipped.</string>
+    <string name="pages_without_text">%1$d of %2$d pages contain no selectable text (likely scanned images) and will be skipped.</string>
     <string name="page_n">Page %1$d</string>
     <string name="page_of">Page %1$d of %2$d</string>
 
@@ -20,25 +25,28 @@
     <string name="stop">Stop</string>
     <string name="next">Next sentence</string>
     <string name="previous">Previous sentence</string>
-    <string name="speed_value">Speed %1$.1f×</string>
-    <string name="choose_voice">Choose voice</string>
-    <string name="manage_voices">Manage voices…</string>
+    <string name="chapters">Chapters</string>
+    <string name="bookmarks">Bookmarks</string>
+    <string name="bookmark_moment">Bookmark moment</string>
+    <string name="speed_value">%1$.1f×</string>
+    <string name="choose_voice">Voice</string>
+    <string name="manage_voices">Manage voices &amp; AI…</string>
 
     <string name="status_loading_voice">Loading voice…</string>
     <string name="status_buffering">Preparing speech…</string>
-    <string name="status_finished">Finished. Press play to start again.</string>
+    <string name="status_finished">Finished. Tap play to listen again.</string>
     <string name="status_error">Playback error</string>
 
-    <string name="no_voice_installed">No voice installed yet. Download one (once) to start reading offline.</string>
+    <string name="no_voice_installed">Download an offline neural voice once to start listening anywhere.</string>
     <string name="get_voices">Get voices</string>
-    <string name="voices_intro">Voices are downloaded once and then work completely offline. Piper voices are fast on any phone; Kokoro sounds most natural but needs a fast phone. No internet on the phone? Download a voice\'s .tar.bz2 on a computer (see README), copy it to the phone and use Import.</string>
-    <string name="import_from_file">Import voice from file…</string>
+    <string name="voices_intro">All voices run 100% on-device with zero cloud costs or subscriptions. Piper is blazing fast on 6 GB phones; Kokoro sounds most natural on faster chips.</string>
+    <string name="import_from_file">Import voice pack (.tar.bz2)</string>
     <string name="recommended">Recommended</string>
-    <string name="download_size">Download (%1$d MB)</string>
+    <string name="download_size">Download · %1$d MB</string>
     <string name="delete">Delete</string>
     <string name="cancel">Cancel</string>
     <string name="delete_voice_title">Delete %1$s?</string>
-    <string name="delete_voice_text">This frees about %1$d MB. You can download it again later.</string>
+    <string name="delete_voice_text">This frees about %1$d MB. You can download it again anytime.</string>
 
     <string name="notification_channel">Playback</string>
 </resources>

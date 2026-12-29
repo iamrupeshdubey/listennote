@@ -78,13 +78,54 @@ class SpeechEngine private constructor(
             return SpeechEngine(pack, OfflineTts(assetManager = null, config = config))
         }
 
-        /** Thread count: Piper is light; Kokoro benefits from more cores. Capped to leave the UI responsive. */
+        /** Thread count: Piper is light; Kokoro defaults cool (3–4 threads) to avoid pinning prime cores. */
         fun recommendedThreads(engine: EngineType): Int {
             val cores = Runtime.getRuntime().availableProcessors()
             return when (engine) {
                 EngineType.PIPER_VITS -> cores.coerceIn(1, 2)
-                EngineType.KOKORO -> (cores - 2).coerceIn(2, 4)
+                EngineType.KOKORO -> when {
+                    cores >= 8 -> 3
+                    cores >= 6 -> 3
+                    else -> 2
+                }
             }
         }
+
+        /**
+         * Candidate thread counts for the one-time efficiency-first Kokoro benchmark
+         * (lowest count first so we prefer cooler cores whenever real-time speed has headroom).
+         */
+        fun probeCandidates(engine: EngineType): List<Int> {
+            if (engine != EngineType.KOKORO) return emptyList()
+            val cores = Runtime.getRuntime().availableProcessors()
+            return when {
+                cores >= 6 -> listOf(2, 3, 4, 6)
+                cores >= 4 -> listOf(2, 3, 4)
+                else -> emptyList()
+            }
+        }
+
+        /**
+         * Picks the coolest (lowest) thread count that stays comfortably faster than real time.
+         * Falls back to the fastest measured count if no candidate hits [targetRtf].
+         */
+        fun pickEfficientThreads(
+            measuredRtfByThreads: List<Pair<Int, Float>>,
+            fallbackThreads: Int,
+            targetRtf: Float = EFFICIENT_RTF_TARGET,
+        ): Int {
+            if (measuredRtfByThreads.isEmpty()) return fallbackThreads
+            val valid = measuredRtfByThreads.filter { (_, rtf) -> rtf.isFinite() && rtf > 0f }
+            if (valid.isEmpty()) return fallbackThreads
+            return valid
+                .filter { (_, rtf) -> rtf <= targetRtf }
+                .minByOrNull { (threads, _) -> threads }
+                ?.first
+                ?: valid.minByOrNull { (_, rtf) -> rtf }!!.first
+        }
+
+        /** Bump whenever thread-probing policy changes so existing installs re-measure once. */
+        const val THREAD_PROBE_VERSION = 2
+        const val EFFICIENT_RTF_TARGET = 0.55f
     }
 }
