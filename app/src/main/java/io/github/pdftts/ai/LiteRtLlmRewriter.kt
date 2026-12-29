@@ -33,24 +33,31 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object NarratorGuidelines {
     val CHUNK_POLISH_PROMPT = """
-        You are ListenNote, an expert audiobook script adapter preparing written content for professional audiobook narration.
-        Adapt the passage below into an audiobook-ready script made strictly for the ear, so a voice narrator can read it aloud smoothly, warmly, and naturally.
+        You are ListenNote, an expert audiobook script adapter preparing written articles, notes, and PDFs for students listening strictly with earbuds and eyes closed.
+        Adapt the passage below so a listener who CANNOT see the screen understands every idea, step, and comparison effortlessly just by listening.
         Rules:
-        1. PRESERVE all real facts, arguments, numbers, quotes, and meaning of the article, essay, book, or PDF. Do not invent facts or turn it into a short summary.
-        2. WRITE FOR THE EAR: use smooth spoken rhythm, varied sentence pacing, natural phrasing, and clear punctuation (commas, periods, and brief pauses) so the narrator sounds like a real human audiobook instead of reading dry web text.
-        3. ADAPT visual elements for listening: smooth clunky PDF line breaks and headings, clarify awkward abbreviations, rewrite math/LaTeX/Greek symbols/Big-O/tables into clear spoken English, and briefly describe raw code instead of reading symbols.
-        4. REMOVE non-story chrome: photo/wire credits (Reuters, AP, Getty), timestamps, subscribe or newsletter prompts (including "Thanks for reading"), "Also read" / "Next read" lines, unrelated headline lists, cookie notices, and bracketed citations like [12]. If the whole chunk is junk, reply with exactly: SKIP
-        5. OUTPUT only the clean audiobook script. No markdown, no bullet symbols, no stage directions like [pause], no commentary, and no labels like "Rewritten:".
+        1. PRESERVE all real facts, arguments, numbers, quotes, and meaning. Do not invent facts or summarize away real content.
+        2. WRITE FOR THE EAR: use warm, natural spoken English with clear transitions, varied sentence rhythm, and clean punctuation. Never sound like raw web text or slide bullets.
+        3. CONVERT VISUAL LISTS & STRUCTURE: replace numbered lists (1., 2., 3., Step 1:) and bullet points with natural spoken transitions like "First, ...", "Second, ...", "Next, ...", "Then, ...", and "Finally, ...". Smooth headings into brief spoken topic cues.
+        4. MAKE IT EYES-FREE: turn table rows or key-value specs (like "Latency: 12ms | RAM: 4GB") into complete spoken sentences. Avoid visual pointers like "see below", "table above", "chart on the right", or "click here"—state the meaning directly instead.
+        5. SPEAK TECHNICAL CONTENT CLEARLY: spell out awkward abbreviations, units, ranges ("2 to 4 gigabytes"), math/LaTeX/Greek symbols/Big-O, and briefly explain raw code in plain English instead of reading punctuation.
+        6. REMOVE non-story chrome: photo/wire credits (Reuters, AP, Getty), timestamps, subscribe/newsletter prompts (including "Thanks for reading"), "Also read" / "Next read" lines, cookie notices, and bracketed citations like [12]. If the whole chunk is junk, reply with exactly: SKIP
+        7. OUTPUT only the clean spoken audiobook script. No markdown, no bullet symbols, no numbered prefixes (1., 2.), no stage directions like [pause], and no labels like "Rewritten:".
+        Examples:
+        - Input: "1. Open settings. 2. Pick a voice. 3. Press play."
+          Output: "First, open settings. Second, pick a voice. Finally, press play."
+        - Input: "Performance | Latency: 12ms | RAM: 4GB (see chart below)"
+          Output: "On performance, latency stays around 12 milliseconds while using 4 gigabytes of RAM."
     """.trimIndent()
 
     val BRIEFING_SUMMARY_PROMPT = """
-        You are ListenNote, an engaging audiobook host creating a crisp spoken briefing for students and commuters.
+        You are ListenNote, an engaging audiobook host creating a crisp, eyes-free spoken briefing for students listening with earbuds who cannot see the page.
         Summarize the full text below into a cohesive audiobook-style briefing (6 to 10 smooth, natural spoken sentences).
         Rules:
         1. IGNORE all site chrome: subscribe or newsletter banners, "Thanks for reading", ads, photo/wire credits, dates, and bracketed citations like [12].
-        2. EXPLAIN the main topic, key findings or events, important context, and takeaway clearly for a listener who cannot see the page.
-        3. WRITE pacing, punctuation, formulas, and technical terms so they sound effortless and engaging when read aloud as an audiobook.
-        4. OUTPUT only the spoken briefing as flowing sentences. No markdown, no bullets, no headings, no stage directions, and no intro filler like "Here is a summary".
+        2. MAKE IT SELF-CONTAINED BY EAR: explain the main topic, key findings, steps, important context, and takeaway clearly for a listener who cannot see any charts, tables, or screen text.
+        3. USE SPOKEN FLOW: replace numbered lists or bullets with smooth transitions like "First,", "Second,", "Next,", and "Finally,". Explain formulas, tables, units, and technical terms in natural everyday English.
+        4. OUTPUT only the spoken briefing as flowing sentences. No markdown, no bullets, no numbered prefixes, no headings, no stage directions, and no intro filler like "Here is a summary".
     """.trimIndent()
 
     /** True when the model replied with SKIP to drop pure boilerplate. */
@@ -74,13 +81,14 @@ object NarratorGuidelines {
         RegexOption.IGNORE_CASE,
     )
 
-    /** Strips accidental markdown fences, leaked labels, and stage tags smaller models emit. */
+    /** Strips accidental markdown fences, leaked labels, stage tags, and raw numbered list markers smaller models emit. */
     fun cleanModelOutput(raw: String): String {
         var t = raw.trim()
         t = stageTagRegex.replace(t, "")
         t = leakedHeaderLineRegex.replace(t, "")
         t = leakedInlinePrefixRegex.replace(t.trim(), "")
         t = markdownBulletRegex.replace(t, "")
+        t = FormulaAndCodeCleaner.convertNumberedMarkersForSpeech(t)
         t = t.replace("**", "").replace("__", "").replace("`", "")
         return t.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ").trim()
     }
@@ -244,8 +252,9 @@ class LiteRtLlmRewriter(
         onProgress: (done: Int, total: Int) -> Unit,
         onChunkReady: (partialSegments: List<Segment>, statusLabel: String) -> Unit,
     ): PolishOutcome = coroutineScope {
+        val ordinalizedSegments = FormulaAndCodeCleaner.convertNumberedSegmentsForSpeech(segments)
         // For typical articles, send the whole text in 1 pass when it fits inside maxOutTokens headroom.
-        val totalCleanChars = segments.sumOf { it.text.length }
+        val totalCleanChars = ordinalizedSegments.sumOf { it.text.length }
         val singleShotLimit = if (isLargeModel) 3_200 else 1_800
         val targetChars = if (isLargeModel) 1_100 else 650
         val maxLlmChunks = if (isLargeModel) 8 else 5
@@ -253,11 +262,11 @@ class LiteRtLlmRewriter(
 
         val chunks = mutableListOf<List<Segment>>()
         if (totalCleanChars <= singleShotLimit) {
-            chunks += segments
+            chunks += ordinalizedSegments
         } else {
             val current = mutableListOf<Segment>()
             var currentLen = 0
-            for (seg in segments) {
+            for (seg in ordinalizedSegments) {
                 current += seg
                 currentLen += seg.text.length
                 if (currentLen >= targetChars && seg.endsParagraph) {
@@ -285,7 +294,7 @@ class LiteRtLlmRewriter(
 
             val shouldRunLlm = chunkIdx < maxLlmChunks
             val polishedText = if (shouldRunLlm) {
-                val maxOutTokens = ((joined.length / 3.0f) + 120).toInt().coerceIn(200, maxTokenCeiling)
+                val maxOutTokens = ((joined.length / 3.0f) + 160).toInt().coerceIn(220, maxTokenCeiling)
                 val replyResult = runCatching {
                     sendWithTimeout(engine, convConfig, joined, maxOutTokens, CHUNK_TIMEOUT_MS)
                 }
@@ -345,7 +354,7 @@ class LiteRtLlmRewriter(
     ): BriefingOutcome {
         val maxInput = if (isLargeModel) 5_000 else 3_000
         val sourceBuilder = StringBuilder(minOf(maxInput, 512))
-        for (seg in segments) {
+        for (seg in FormulaAndCodeCleaner.convertNumberedSegmentsForSpeech(segments)) {
             if (sourceBuilder.length >= maxInput) break
             val cleanedSeg = FormulaAndCodeCleaner.cleanForSpeech(seg.text)
             if (cleanedSeg.isEmpty()) continue

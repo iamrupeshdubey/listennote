@@ -47,4 +47,12 @@ class SpeechNormalizerTest {
             SpeechNormalizer.normalize("The market rose steadily after the central bank kept rates unchanged."),
         )
     }
+
+    @Test
+    fun `speaks numeric en-dash and em-dash ranges naturally`() {
+        assertEquals(
+            "Use 2 to 4 GB of RAM for 10 to 15 minutes.",
+            SpeechNormalizer.normalize("Use 2–4 GB of RAM for 10—15 minutes."),
+        )
+    }
 }

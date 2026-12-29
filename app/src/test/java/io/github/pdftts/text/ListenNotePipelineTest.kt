@@ -680,4 +680,63 @@ class ListenNotePipelineTest {
             ),
         )
     }
+
+    @Test
+    fun `narrator guidelines convert numbered steps and avoid duplicate ordinals or year false positives`() {
+        val rawSteps = "1. Open the app.\n2. Pick a voice.\n3. Tap play."
+        assertEquals(
+            "First, Open the app. Second, Pick a voice. Third, Tap play.",
+            io.github.pdftts.ai.NarratorGuidelines.cleanModelOutput(rawSteps),
+        )
+
+        val inlineSteps = "Follow these steps: 1) Download the model. 2) Select it. 3) Press play."
+        assertEquals(
+            "Follow these steps: First, Download the model. Second, Select it. Third, Press play.",
+            io.github.pdftts.ai.NarratorGuidelines.cleanModelOutput(inlineSteps),
+        )
+
+        val explicitSteps = "Step 1: Open settings. Step 2: Check storage."
+        assertEquals(
+            "First, Open settings. Second, Check storage.",
+            io.github.pdftts.ai.NarratorGuidelines.cleanModelOutput(explicitSteps),
+        )
+
+        val alreadyOrdinal = "1. First, take a breath.\n2. Second, begin reading."
+        assertEquals(
+            "First, take a breath. Second, begin reading.",
+            io.github.pdftts.ai.NarratorGuidelines.cleanModelOutput(alreadyOrdinal),
+        )
+
+        val yearAndDecimal = "In 2026. The release 1.0 was replaced by 2.5 quickly."
+        assertEquals(
+            yearAndDecimal,
+            io.github.pdftts.ai.NarratorGuidelines.cleanModelOutput(yearAndDecimal),
+        )
+    }
+
+    @Test
+    fun `deterministic rewriter turns multi-segment numbered lists and table pipes into spoken audio`() = runTest {
+        val segments = listOf(
+            Segment(0, "1. Install ListenNote on your phone.", 0, endsParagraph = true),
+            Segment(1, "2. Pick a Kokoro voice for natural narration.", 0, endsParagraph = true),
+            Segment(2, "3. Latency: 12ms | RAM: 4GB -> smooth playback.", 0, endsParagraph = true),
+        )
+        val out = DeterministicSpeechRewriter().rewriteSegments(segments, RewriteMode.FULL_READ)
+        assertTrue(out[0].text.startsWith("First, "))
+        assertTrue(out[1].text.startsWith("Second, "))
+        assertTrue(out[2].text.startsWith("Third, "))
+        assertFalse(out[2].text.contains("|"))
+        assertFalse(out[2].text.contains("->"))
+        assertTrue(out[2].text.contains(" to "))
+    }
+
+    @Test
+    fun `llm prompts explicitly cover eyes-free listening ordinals and visual cues`() {
+        val polish = io.github.pdftts.ai.NarratorGuidelines.CHUNK_POLISH_PROMPT
+        val briefing = io.github.pdftts.ai.NarratorGuidelines.BRIEFING_SUMMARY_PROMPT
+        assertTrue(polish.contains("First,") && polish.contains("Second,"))
+        assertTrue(polish.contains("table", ignoreCase = true) && polish.contains("ear", ignoreCase = true))
+        assertTrue(briefing.contains("cannot see", ignoreCase = true) || briefing.contains("eyes-free", ignoreCase = true))
+        assertTrue(briefing.contains("First,", ignoreCase = true) || briefing.contains("numbered", ignoreCase = true))
+    }
 }

@@ -198,9 +198,10 @@ class DeterministicSpeechRewriter : SpeechRewriter {
         } else {
             segments
         }
-        val mapped = chosen.mapIndexed { idx, seg ->
-            onProgress(idx + 1, chosen.size)
-            // Always clean bracketed citations and math symbols while keeping every real sentence intact.
+        val ordinalized = FormulaAndCodeCleaner.convertNumberedSegmentsForSpeech(chosen)
+        val mapped = ordinalized.mapIndexed { idx, seg ->
+            onProgress(idx + 1, ordinalized.size)
+            // Always clean visual list markers, table pipes, citations, and math symbols while keeping every real sentence intact.
             val cleaned = FormulaAndCodeCleaner.cleanForSpeech(seg.text)
             seg.copy(index = idx, text = cleaned.ifBlank { seg.text })
         }

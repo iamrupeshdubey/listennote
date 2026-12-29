@@ -17,6 +17,7 @@ object SpeechNormalizer {
     private val citation = Regex("""\s*\[\s*\d+(?:\s*[,–—-]\s*\d+)*\s*]""")
     private val bullets = Regex("""[•▪●◦‣∙■□➢►]""")
     private val dashBetweenWords = Regex("""\s+[–—]\s+|(?<=\w)—(?=\w)""")
+    private val numericRange = Regex("""(\d)\s*[–—]\s*(\d)""")
     private val spaces = Regex("""\s+""")
     private val spaceBeforePunctuation = Regex("""\s+([,.;:!?])""")
 
@@ -114,6 +115,7 @@ object SpeechNormalizer {
             t = bullets.replace(t, " ")
         }
         if ('–' in t || '—' in t) {
+            t = numericRange.replace(t, "$1 to $2")
             t = dashBetweenWords.replace(t, ", ")
         }
         if (hasExtraWhitespace(t)) {
