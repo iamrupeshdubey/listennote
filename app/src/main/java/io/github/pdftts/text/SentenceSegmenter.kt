@@ -138,12 +138,25 @@ object SentenceSegmenter {
         if (sentence.length <= MAX_SEGMENT_CHARS) return listOf(sentence)
         val window = sentence.substring(0, MAX_SEGMENT_CHARS)
         val minCut = MAX_SEGMENT_CHARS / 3
-        val cut = listOf("; ", ": ", ", ", " – ", " — ", " ")
+        val defaultCut = listOf("; ", ": ", ", ", " – ", " — ", " ")
             .map { sep -> window.lastIndexOf(sep).let { if (it >= minCut) it + sep.length - 1 else -1 } }
             .firstOrNull { it > 0 }
             ?: MAX_SEGMENT_CHARS // no break point at all (e.g. a giant URL): hard cut
+        val defaultTailLen = sentence.length - defaultCut
+        // When default cut would strand a tiny orphan tail (e.g. "into focus."), split near the midpoint instead.
+        val cut = if (defaultCut < MAX_SEGMENT_CHARS && defaultTailLen in 1..MIN_ORPHAN_TAIL_CHARS) {
+            val mid = (sentence.length / 2).coerceAtMost(MAX_SEGMENT_CHARS - 1)
+            listOf("; ", ": ", ", ", " – ", " — ", " ")
+                .map { sep -> window.lastIndexOf(sep, startIndex = mid).let { if (it >= minCut) it + sep.length - 1 else -1 } }
+                .firstOrNull { it > 0 }
+                ?: defaultCut
+        } else {
+            defaultCut
+        }
         val head = sentence.substring(0, cut).trim()
         val tail = sentence.substring(cut).trim()
         return listOf(head) + if (tail.isEmpty()) emptyList() else capLength(tail)
     }
+
+    private const val MIN_ORPHAN_TAIL_CHARS = 28
 }

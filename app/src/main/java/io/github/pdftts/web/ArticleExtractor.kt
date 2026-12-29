@@ -223,8 +223,8 @@ object ArticleExtractor {
             if (isLinkHeavy(el) || isLinkDenseCluster(el)) continue
             val text = el.text().replace(multiSpaceRegex, " ").trim()
             if (text.length < 3) continue
-            // Skip duplicate h1 matching the title at the very top.
-            if (paragraphs.isEmpty() && el.tagName() == "h1" && text.equals(title, ignoreCase = true)) continue
+            // Skip duplicate title headings anywhere near the top (e.g. "The story so far:" deck followed by repeated <h2>).
+            if (paragraphs.size <= 2 && el.tagName() in setOf("h1", "h2", "h3") && text.equals(title, ignoreCase = true)) continue
             // Never extract linked sub-headings (e.g., Related/Trending/Next Read card headlines of any length).
             if (el.tagName() in setOf("h2", "h3", "h4") && hasMeaningfulLink(el)) continue
             // Skip short 1-3 word non-sentence labels left over from topic bars or menus.
@@ -573,7 +573,7 @@ object ArticleExtractor {
         Regex("""^(?:image|picture|video|source|credit|illustration)\s*[:|—-].*""", RegexOption.IGNORE_CASE),
         Regex("""^updated\s*[-–—:]?\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d).*""", RegexOption.IGNORE_CASE),
         Regex("""^published\s*[-–—:]?\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d).*""", RegexOption.IGNORE_CASE),
-        Regex("""\b(?:subscribe\s+to\s+(?:the\s+hindu|our|my|now)|special\s+offer|unlock\s+this\s+article|sign\s+up\s+for\s+(?:our|my)\s+newsletter|popular\s+newsletter)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(?:subscribe\s+to\s+(?:the\s+hindu|our|my|now)|special\s+offer|unlock\s+this\s+article|sign\s+up\s+(?:for|to)\s+(?:our|my|the)\b.{0,45}\bnewsletter|popular\s+newsletter|writes\s+the\b.{0,40}\bnewsletter\b|\bis\s+@\w+\s+on\b)""", RegexOption.IGNORE_CASE),
         Regex("""^(?:each\s+week,?\s+i\s+share\b|join\s+over\s+[\d,]+\+?\s+readers\b|enter\s+your\s+email\s+(?:below|to\s+subscribe)\b)""", RegexOption.IGNORE_CASE),
         Regex("""^(?:this\s+offer\s+is\s+only|this\s+is\s+a\s+premium\s+article|articles\s+older\s+than\s+\d+|regular\s+readers\s+deserve|you\s+have\s+reached\s+your\s+free\s+limit|read\s+the\s+rest\s+of\s+this\s+story|available\s+exclusively\s+to\s+subscribers)""", RegexOption.IGNORE_CASE),
         Regex("""\b(?:first-time\s+subscribers|premium\s+subscribers|exclusively\s+to\s+subscribers|subscribers-?only|premium\s+article|premium\s+stories|auto-?renews?\s+at|cancel\s+anytime|uninterrupted\s+reading|exclusive\s+e-?book\s+library|e-?books?\s+library|epaper\s+access|epaper\s*\(\d+\s*editions?\)|digital\s+(?:and|&)\s+epaper|digital\s*\(web\s*&\s*app\)|articles\s+older\s+than\s+\d+\s+month|independent,\s*credible\s+journalism)""", RegexOption.IGNORE_CASE),

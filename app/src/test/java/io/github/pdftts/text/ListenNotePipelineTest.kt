@@ -831,4 +831,38 @@ class ListenNotePipelineTest {
         assertTrue(paragraphs.any { it.contains("technology-intensive sectors") })
         assertFalse(paragraphs.any { it.contains("Click here") || it.contains("References") || it.contains("Link 1") || it.contains("Link 9") })
     }
+
+    @Test
+    fun `extractor drops universal newsletter sign-ups social bios and early duplicate headings`() {
+        val html = """
+            <html><body><article>
+              <h1>Why sleep shapes memory</h1>
+              <p>The story so far: New research shows deep rest consolidates learning across motor and verbal tasks.</p>
+              <h2>Why sleep shapes memory</h2>
+              <p>Researchers tracked volunteers over six months and found steady recall improvements after consistent sleep.</p>
+              <p>Short daytime naps also helped retain procedural steps without affecting nighttime rest quality.</p>
+              <p>Overall, predictable bedtimes outperformed late-night cramming sessions across every tested group.</p>
+              <p>He is @sampleauthor on Instagram and Threads and writes the Daily Science newsletter on Substack.</p>
+              <p>For trusted insights on health and wellbeing, sign up to the Health Fix newsletter by our senior health correspondent.</p>
+            </article></body></html>
+        """.trimIndent()
+        val parsed = ArticleExtractor.extractFromHtml(
+            Jsoup.parse(html),
+            "https://example.com/sleep-memory",
+            "example.com",
+        )
+        assertEquals(4, parsed.paragraphs.size)
+        assertFalse(parsed.paragraphs.any { it.equals("Why sleep shapes memory") })
+        assertFalse(parsed.paragraphs.any { it.contains("@sampleauthor") || it.contains("sign up to the Health Fix newsletter") })
+    }
+
+    @Test
+    fun `sentence segmenter balances splits to avoid tiny orphan tails while respecting max length`() {
+        val overlong = "The sharp exchange between the Leader of the Opposition in the Lok Sabha and the Union Parliamentary Affairs Minister during the very heated debate in the House on Monday afternoon has brought an old ideological disagreement between the Congress party and the Rashtriya Swayamsevak Sangh (RSS) into focus."
+        assertTrue("Expected >300 chars, got ${overlong.length}", overlong.length > SentenceSegmenter.MAX_SEGMENT_CHARS)
+        val parts = SentenceSegmenter.split(overlong)
+        assertEquals(2, parts.size)
+        assertTrue(parts.all { it.length <= SentenceSegmenter.MAX_SEGMENT_CHARS })
+        assertTrue("Expected balanced tail instead of '${parts.last()}'", parts.last().length > 40)
+    }
 }
