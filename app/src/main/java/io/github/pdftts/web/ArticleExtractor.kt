@@ -42,6 +42,7 @@ object ArticleExtractor {
     private val gluedJsonLdSentenceRegex = Regex("""([a-z0-9”’"'][.!?]["”’']?)([A-Z])""")
     private val gluedYearCapitalRegex = Regex("""(\b(?:19|20)\d{2})([A-Z][a-z])""")
     private val embeddedTweetRegex = Regex("""\([^)]*https?://t\.co/\S+[^)]*\)\s*(?:https?://t\.co/\S+\s*)?[—–-]+\s*[^()]+\(@\w+\)\s+[A-Za-z]+\s+\d{1,2},\s*\d{4}""")
+    private val footnoteSupRegex = Regex("""^\[?\d{1,2}]?$|^\*+$""")
     private val newlineSplitRegex = Regex("""\n+""")
 
     private const val USER_AGENT =
@@ -104,7 +105,12 @@ object ArticleExtractor {
                 throw IOException("Could not load this page. Check your connection or paste the text directly.", e)
             }
 
-            val host = uri.host?.removePrefix("www.") ?: "Web article"
+            val host = uri.host
+                ?.removePrefix("www.")
+                ?.removePrefix("m.")
+                ?.removePrefix("mobile.")
+                ?.removePrefix("amp.")
+                ?: "Web article"
             val parsed = extractFromHtml(doc, url, host, fallbackTitle)
             if (parsed.paragraphs.isEmpty()) {
                 throw IOException("No readable article text found at $host.")
@@ -172,6 +178,17 @@ object ArticleExtractor {
                 fallbackTitle,
             ).mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }.firstOrNull() ?: host,
         )
+
+        // Remove word-attached superscript footnote numbers (e.g. "tonnes<sup>3</sup>") without touching math (x<sup>2</sup>).
+        doc.select("sup").forEach { sup ->
+            val supText = sup.text().trim()
+            if (!supText.matches(footnoteSupRegex)) return@forEach
+            val prev = sup.previousSibling()?.toString()?.trimEnd() ?: ""
+            val endsWithWord = prev.takeLastWhile(Char::isLetter).length >= 3
+            if (endsWithWord || supText.startsWith("[") || supText == "*") {
+                sup.remove()
+            }
+        }
 
         // Replace <pre><code> blocks with a concise spoken placeholder so students don't hear punctuation soup.
         doc.select("pre").forEach { pre ->
@@ -508,7 +525,7 @@ object ArticleExtractor {
     // Strictly end-of-story headings and newsletter sign-offs — never promo lines that might appear mid-article.
     private val endOfArticlePatterns = listOf(
         Regex(
-            """^(?:related\s+(?:topics|stories|articles|news)|more\s+from\b.{0,40}|next\s+read|read\s+next|what\s+to\s+read\s+next|also\s+read|top\s+(?:stories|news|picks)|latest\s+news|trending(?:\s+news|\s+now)?|more\s+(?:news|stories)|most\s+read|popular\s+stories|must\s+read|don['’]t\s+miss|in\s+case\s+you\s+missed(?:\s+it)?|editor['’]?s['’]?\s+picks|explore\s+more|discover\s+more|comments|recommended\s+for\s+you|you\s+may\s+also\s+like|catch\s+all\s+the\s+.*news)\s*[:|—-]?$""",
+            """^(?:related\s+(?:topics|stories|articles|news)|more\s+from\b.{0,40}|next\s+read|read\s+next|what\s+to\s+read\s+next|also\s+read|top\s+(?:stories|news|picks)|latest\s+news|trending(?:\s+news|\s+now)?|more\s+(?:news|stories)|most\s+read|popular\s+stories|must\s+read|don['’]t\s+miss|in\s+case\s+you\s+missed(?:\s+it)?|editor['’]?s['’]?\s+picks|explore\s+more|discover\s+more|comments|references\s*\d*\.?|sources\s*\d*\.?|bibliography|recommended\s+for\s+you|you\s+may\s+also\s+like|catch\s+all\s+the\s+.*news)\s*[:|—-]?$""",
             RegexOption.IGNORE_CASE,
         ),
         Regex(
@@ -540,6 +557,7 @@ object ArticleExtractor {
         Regex("""\b(?:your\s+privacy\s+is\s+important|review\s+our\s+terms\s+of\s+service|privacy\s+policy|by\s+continuing,?\s+you\s+agree|do\s+not\s+sell\s+or\s+share|opt\s+out\s+of\s+the\s+sale|sharing\s+of\s+personal\s+information|inform\s+the\s+ads\s+you\s+see|accept\s+all\s+cookies|manage\s+(?:your\s+)?cookie\s+preferences|we\s+use\s+cookies)\b""", RegexOption.IGNORE_CASE),
         Regex("""^(?:read\s+more|also\s+read|related\s+(?:topics|stories|articles)|recommended|trending|advertisement|sponsored)\s*[:|—-]?.*""", RegexOption.IGNORE_CASE),
         Regex("""^(?:READ|VIDEO|WATCH)\s*[,:|—-]\s+.*"""),
+        Regex("""^(?:click\s+here\s+to\s+(?:view|read|download)\s+the\b|link\s+\d+\.?$).*""", RegexOption.IGNORE_CASE),
         Regex("""^(?:comments|share\s+this\s+article|print|e-?paper|subscribe|sign\s+in|log\s+in)\b.*""", RegexOption.IGNORE_CASE),
     )
 

@@ -52,11 +52,10 @@ object NarratorGuidelines {
 
     /** Short prompt tuned for 0.6B–0.8B models on budget CPUs (~75 tokens vs ~350) so prefill never triggers the 45s watchdog. */
     val COMPACT_CHUNK_POLISH_PROMPT = """
-        Adapt this text for eyes-free earbud listening. Keep all facts, dates, and prepositions (like after/before).
-        ONLY for numbered lists (1., 2., 3.) or steps, use "First,", "Second,", "Finally,". Do NOT add "First," to ordinary paragraphs.
-        Turn bullets and table rows into plain sentences; drop "see below", links, "Also read", "VIDEO,", "READ,", tweet handles, and [12].
-        Output only clean spoken prose. No markdown, no labels, no stage tags.
-        If the whole chunk is junk, reply: SKIP
+        Rewrite this text for natural earbud listening. Keep every fact, date, and meaning.
+        Rewrite numbered lists as First, Second, Finally. Keep normal paragraphs natural.
+        Turn bullets and tables into plain sentences; drop links, "Also read", promo labels, and [12].
+        Output only the clean spoken text with no markdown or labels. Reply SKIP only for pure junk.
     """.trimIndent()
 
     val BRIEFING_SUMMARY_PROMPT = """
@@ -96,17 +95,26 @@ object NarratorGuidelines {
         """\[\s*(?:(?:start|end)\s+of\b[^]]*|pause|beat|silence|music|sfx|tone\b[^]]*|narrator\b[^]]*|voice\b[^]]*)\s*]""",
         RegexOption.IGNORE_CASE,
     )
+    private val leakedPromptSentenceRegex = Regex(
+        """(?:^|\s)(?:only\s+for\s+numbered\s+lists\b[^.!?]*[.!?]?|do\s+not\s+add\s+["']?first,?\b[^.!?]*[.!?]?|adapt\s+this\s+text\s+for\s+eyes-free\b[^.!?]*[.!?]?|rewrite\s+(?:this\s+text\s+for\s+natural|lists\s+as\s+first)\b[^.!?]*[.!?]?|output\s+only\s+(?:clean\s+spoken|the\s+clean\s+spoken)\b[^.!?]*[.!?]?|if\s+the\s+whole\s+chunk\s+is\s+junk\b[^.!?]*[.!?]?|reply\s+skip\s+only\s+for\s+pure\s+junk\b[^.!?]*[.!?]?|keep\s+normal\s+paragraphs\s+natural\b[^.!?]*[.!?]?|turn\s+bullets\s+and\s+table(?:s|\s+rows)\s+into\s+plain\s+sentences\b[^.!?]*[.!?]?)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val orphanQuoteRegex = Regex("""["']\s*["']""")
+    private val multiSpaceCleanupRegex = Regex("""\s+""")
 
-    /** Strips accidental markdown fences, leaked labels, stage tags, and raw numbered list markers smaller models emit. */
+    /** Strips accidental markdown fences, leaked labels, echoed prompt rules, stage tags, and raw numbered list markers. */
     fun cleanModelOutput(raw: String): String {
         var t = raw.trim()
         t = stageTagRegex.replace(t, "")
         t = leakedHeaderLineRegex.replace(t, "")
         t = leakedInlinePrefixRegex.replace(t.trim(), "")
         t = markdownBulletRegex.replace(t, "")
+        t = leakedPromptSentenceRegex.replace(t, " ")
+        t = orphanQuoteRegex.replace(t, "")
         t = FormulaAndCodeCleaner.convertNumberedMarkersForSpeech(t)
         t = t.replace("**", "").replace("__", "").replace("`", "")
-        return t.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ").trim()
+        return t.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
+            .let { multiSpaceCleanupRegex.replace(it, " ").trim() }
     }
 
     /**
@@ -313,13 +321,14 @@ class LiteRtLlmRewriter(
         var llmSuccessCount = 0
         var lastError: Throwable? = null
 
+        val totalLlmChunks = minOf(chunks.size, maxLlmChunks)
         chunks.forEachIndexed { chunkIdx, chunk ->
             ensureActive()
-            onProgress(chunkIdx + 1, chunks.size)
+            val shouldRunLlm = chunkIdx < maxLlmChunks
+            if (shouldRunLlm) onProgress(chunkIdx + 1, totalLlmChunks)
             val joined = chunk.joinToString(" ") { FormulaAndCodeCleaner.cleanForSpeech(it.text) }.trim()
             if (joined.isBlank()) return@forEachIndexed
 
-            val shouldRunLlm = chunkIdx < maxLlmChunks
             val polishedText = if (shouldRunLlm) {
                 val maxOutTokens = ((joined.length / 3.0f) + 160).toInt().coerceIn(220, maxTokenCeiling)
                 val replyResult = runCatching {
@@ -362,8 +371,8 @@ class LiteRtLlmRewriter(
                 )
             }
             // Stream multi-chunk Smart mode output only once at least one real LLM chunk succeeded.
-            if (chunks.size > 1 && out.isNotEmpty() && chunkIdx < chunks.lastIndex && llmSuccessCount > 0) {
-                onChunkReady(out.toList(), "$displayName · ${chunkIdx + 1}/${chunks.size}")
+            if (shouldRunLlm && totalLlmChunks > 1 && out.isNotEmpty() && chunkIdx < totalLlmChunks - 1 && llmSuccessCount > 0) {
+                onChunkReady(out.toList(), "$displayName · ${chunkIdx + 1}/$totalLlmChunks")
             }
         }
         PolishOutcome(

@@ -58,5 +58,9 @@ class SpeechNormalizerTest {
             "Temperatures fall by 6 to 8 degrees Celsius.",
             SpeechNormalizer.normalize("Temperatures fall by 6-8 degrees Celsius."),
         )
+        assertEquals(
+            "Capacity rises by 40 to 50 million tonnes.",
+            SpeechNormalizer.normalize("Capacity rises by 40-50 million tonnes."),
+        )
     }
 }

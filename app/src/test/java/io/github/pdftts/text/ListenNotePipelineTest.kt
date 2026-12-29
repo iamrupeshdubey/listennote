@@ -767,4 +767,38 @@ class ListenNotePipelineTest {
         assertEquals(2, footerParsed.paragraphs.size)
         assertFalse(footerParsed.paragraphs.any { it.contains("More from NDTV Profit") || it.contains("Watch Business News Live") })
     }
+
+    @Test
+    fun `narrator guidelines strip leaked system prompt instructions`() {
+        val leaked = "Traditional industries remain anchors. Only for numbered lists (1., 2., 3.) or steps, use \"First,\" \"Second,\" or \"Finally.\" Do NOT add \"First,\" to ordinary paragraphs. Oil firms expand refining."
+        val cleaned = io.github.pdftts.ai.NarratorGuidelines.cleanModelOutput(leaked)
+        assertFalse(cleaned.contains("numbered lists", ignoreCase = true))
+        assertFalse(cleaned.contains("Do NOT add", ignoreCase = true))
+        assertTrue(cleaned.contains("Traditional industries remain anchors."))
+        assertTrue(cleaned.contains("Oil firms expand refining."))
+    }
+
+    @Test
+    fun `article extractor strips footnote superscripts Click here and References link tails`() {
+        val html = """
+            <html><body><article>
+              <h1>From capacity creation to capability building</h1>
+              <p>Steel manufacturers target 300 million tonnes<sup>3</sup> of capacity this decade.</p>
+              <p>India's industrial investment cycle is turning more technology-intensive and diversified.</p>
+              <p>Click here to view the report.</p>
+              <p>References1.</p>
+              <p>Link 12.</p>
+              <p>Link 23.</p>
+            </article></body></html>
+        """.trimIndent()
+        val parsed = ArticleExtractor.extractFromHtml(
+            Jsoup.parse(html),
+            "https://m.economictimes.com/news/test-cap",
+            "economictimes.com",
+        )
+        assertEquals(2, parsed.paragraphs.size)
+        assertTrue(parsed.paragraphs[0].contains("300 million tonnes of capacity"))
+        assertFalse(parsed.paragraphs[0].contains("tonnes3"))
+        assertFalse(parsed.paragraphs.any { it.contains("Click here") || it.contains("References") || it.contains("Link 1") })
+    }
 }

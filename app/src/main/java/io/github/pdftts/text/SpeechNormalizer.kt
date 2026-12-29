@@ -19,7 +19,7 @@ object SpeechNormalizer {
     private val dashBetweenWords = Regex("""\s+[–—]\s+|(?<=\w)—(?=\w)""")
     private val numericRange = Regex("""(\d)\s*[–—]\s*(\d)""")
     private val hyphenUnitRange = Regex(
-        """(\d+)\s*-\s*(\d+)(?=\s+(?:degrees?|percent|%|years?|months?|weeks?|days?|hours?|minutes?|mins?|seconds?|secs?|GB|MB|KB|TB|km|cm|mm|m|kg|g|ml|l|times|people|items|steps|words|pages|sentences|USD|INR|Rs\.?)\b)""",
+        """(\d+)\s*-\s*(\d+)(?=\s+(?:degrees?|percent|%|million|billion|trillion|thousand|lakhs?|crores?|tonnes?|tons?|bps|points?|years?|months?|weeks?|days?|hours?|minutes?|mins?|seconds?|secs?|GW|MW|kW|GB|MB|KB|TB|km|cm|mm|m|kg|g|ml|l|times|people|items|steps|words|pages|sentences|USD|INR|Rs\.?)\b)""",
         RegexOption.IGNORE_CASE,
     )
     private val spaces = Regex("""\s+""")
