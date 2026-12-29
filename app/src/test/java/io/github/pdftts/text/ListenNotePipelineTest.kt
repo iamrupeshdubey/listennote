@@ -801,4 +801,25 @@ class ListenNotePipelineTest {
         assertFalse(parsed.paragraphs[0].contains("tonnes3"))
         assertFalse(parsed.paragraphs.any { it.contains("Click here") || it.contains("References") || it.contains("Link 1") })
     }
+
+    @Test
+    fun `article extractor drops site-agnostic link-dense reference clusters without phrase matching`() {
+        val html = """
+            <html><body><article>
+              <h1>Market Outlook Report</h1>
+              <p>Domestic manufacturing continues to shift toward higher value-added precision engineering and electronics assembly.</p>
+              <p>Long-term capital formation remains anchored by steady infrastructure upgrades and rising domestic demand.</p>
+              <p>Policy continuity and stronger logistics networks are helping exporters compete more effectively across global markets.</p>
+              <p>Investments in automation and supplier ecosystems are expected to support sustained productivity gains over the next decade.</p>
+              <p>Notes 1. <a href="/1">Doc 1</a> 2. <a href="/2">Doc 2</a> 3. <a href="/3">Doc 3</a> 4. <a href="/4">Doc 4</a></p>
+            </article></body></html>
+        """.trimIndent()
+        val parsed = ArticleExtractor.extractFromHtml(
+            Jsoup.parse(html),
+            "https://example.org/report",
+            "example.org",
+        )
+        assertEquals(4, parsed.paragraphs.size)
+        assertFalse(parsed.paragraphs.any { it.contains("Doc 1") || it.contains("Doc 4") })
+    }
 }

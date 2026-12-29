@@ -219,8 +219,8 @@ object ArticleExtractor {
 
         for (el in rawBlocks) {
             if (el.tagName() == "li" && el.selectFirst("p") != null) continue
-            // Skip any block wrapped inside an anchor or dominated by links (headline/promo/nav cards).
-            if (isLinkHeavy(el)) continue
+            // Skip any block wrapped inside an anchor, dominated by links, or a dense cluster of short links (any site).
+            if (isLinkHeavy(el) || isLinkDenseCluster(el)) continue
             val text = el.text().replace(multiSpaceRegex, " ").trim()
             if (text.length < 3) continue
             // Skip duplicate h1 matching the title at the very top.
@@ -348,6 +348,25 @@ object ArticleExtractor {
         if (el.closest("a") != null) return true
         val linkLen = el.select("a").sumOf { it.text().trim().length }
         return linkLen.toFloat() / totalLen >= 0.55f
+    }
+
+    /**
+     * Site-agnostic structural check for link farms, reference lists, tag bars, and
+     * related-story clusters (e.g. "Notes 1. <a>Doc 1</a> 2. <a>Doc 2</a> 3. <a>Doc 3</a>")
+     * where short numbering or punctuation pushes raw link-char ratio just under 55%.
+     */
+    private fun isLinkDenseCluster(el: Element): Boolean {
+        val links = el.select("a").filter { a -> a.text().any(Char::isLetterOrDigit) }
+        if (links.size < 2) return false
+        val linkTextLen = links.sumOf { it.text().trim().length }
+        val nonLinkText = el.text().length - linkTextLen
+        // Count non-link alphabetic words (ignores list numbers like "1.", "2." and separators).
+        val totalWords = el.text().split(multiSpaceRegex).count { tok -> tok.any(Char::isLetter) }
+        val linkWords = links.sumOf { a -> a.text().split(multiSpaceRegex).count { tok -> tok.any(Char::isLetter) } }
+        val proseWords = (totalWords - linkWords).coerceAtLeast(0)
+        // Normal prose paragraphs with 2+ inline citations have plenty of surrounding words;
+        // reference/related clusters have very few non-link words per link.
+        return links.size >= 3 && proseWords.toFloat() / links.size < 3.0f && nonLinkText < el.text().length * 0.70f
     }
 
     private fun hasMeaningfulLink(el: Element): Boolean =
