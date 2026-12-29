@@ -155,6 +155,8 @@ android {
         // AGP's default pattern plus `!*_dict` (drops non-English espeak dictionaries).
         ignoreAssetsPattern =
             "!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:!*_dict"
+        // ListenNote is English-only; drops ~80 unused AndroidX/Material translations from resources.arsc.
+        localeFilters += listOf("en")
     }
 
     packaging {
@@ -172,6 +174,9 @@ android {
                 "META-INF/DEPENDENCIES",
                 "META-INF/LICENSE*",
                 "META-INF/NOTICE*",
+                "META-INF/README.md",
+                "META-INF/androidx/**/LICENSE.txt",
+                "DebugProbesKt.bin",
                 "org/bouncycastle/pqc/**",
                 "org/bouncycastle/x509/**",
             )
