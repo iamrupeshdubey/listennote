@@ -54,5 +54,9 @@ class SpeechNormalizerTest {
             "Use 2 to 4 GB of RAM for 10 to 15 minutes.",
             SpeechNormalizer.normalize("Use 2–4 GB of RAM for 10—15 minutes."),
         )
+        assertEquals(
+            "Temperatures fall by 6 to 8 degrees Celsius.",
+            SpeechNormalizer.normalize("Temperatures fall by 6-8 degrees Celsius."),
+        )
     }
 }

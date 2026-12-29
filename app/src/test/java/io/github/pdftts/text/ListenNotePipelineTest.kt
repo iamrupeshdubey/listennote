@@ -738,5 +738,33 @@ class ListenNotePipelineTest {
         assertTrue(polish.contains("table", ignoreCase = true) && polish.contains("ear", ignoreCase = true))
         assertTrue(briefing.contains("cannot see", ignoreCase = true) || briefing.contains("eyes-free", ignoreCase = true))
         assertTrue(briefing.contains("First,", ignoreCase = true) || briefing.contains("numbered", ignoreCase = true))
+        assertTrue(io.github.pdftts.ai.NarratorGuidelines.COMPACT_CHUNK_POLISH_PROMPT.length < polish.length / 2)
+    }
+
+    @Test
+    fun `article extractor unescapes double-encoded entities splits glued digits and drops VIDEO or READ cards`() {
+        val rawBody = "The IMD forecast rain on December 28.VIDEO, Parts of Delhi received rainfall (https://t.co/abc) — Press Trust of India (@PTI_News) December 28, 2026Fog is the other concern. Temperatures drop after December 30.Rain is likely in Himachal&amp;#039;s hills.READ, Red Alert: Heavy Snowfall Likely In Himachal&amp;#039;s Lahaul-Spiti"
+        val paragraphs = ArticleExtractor.splitJsonLdBody(rawBody)
+        assertFalse(paragraphs.any { it.contains("&amp;") || it.contains("&#039;") })
+        assertFalse(paragraphs.any { it.startsWith("VIDEO,") || it.startsWith("READ,") })
+        assertTrue(paragraphs.any { it.contains("Himachal's hills") })
+        assertTrue(paragraphs.any { it.contains("Fog is the other concern") })
+        assertEquals("Check IMD's Forecast", ArticleExtractor.unescapeHtmlEntities("Check IMD&amp;#039;s Forecast"))
+
+        // Trailing publisher promo glued into a long >260-char footer paragraph must still be cut cleanly.
+        val footerHtml = """
+            <html><body><article>
+              <p>Isolated to scattered rain is forecast in Tamil Nadu and Puducherry until January 1.</p>
+              <p>Kerala is likely to receive showers between December 30 and January 1, and coastal Andhra Pradesh on December 29 and 30.</p>
+              <p>More from NDTV Profit: Follow the latest India news on politics, government, courts and major developments from across the country. Essential Business Intelligence, Sharp Market Insights, Practical Personal Finance Advice, Daily Fuel, Gold and Silver Prices, Watch Business News Live and Latest Stories — On NDTV Profit.</p>
+            </article></body></html>
+        """.trimIndent()
+        val footerParsed = ArticleExtractor.extractFromHtml(
+            Jsoup.parse(footerHtml),
+            "https://www.ndtvprofit.com/india/test-footer",
+            "ndtvprofit.com",
+        )
+        assertEquals(2, footerParsed.paragraphs.size)
+        assertFalse(footerParsed.paragraphs.any { it.contains("More from NDTV Profit") || it.contains("Watch Business News Live") })
     }
 }

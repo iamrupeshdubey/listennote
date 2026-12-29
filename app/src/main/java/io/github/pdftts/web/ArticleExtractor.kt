@@ -7,6 +7,7 @@ import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import org.jsoup.parser.Parser
 import java.io.IOException
 import java.net.URI
 
@@ -38,7 +39,9 @@ object ArticleExtractor {
     private val brSplitRegex = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
     private val blankParagraphSplitRegex = Regex("""\n\s*\n+""")
     private val numberedListRegex = Regex("""\d+\.\s+.*""")
-    private val gluedJsonLdSentenceRegex = Regex("""([a-z”’"'][.!?]["”’']?)([A-Z])""")
+    private val gluedJsonLdSentenceRegex = Regex("""([a-z0-9”’"'][.!?]["”’']?)([A-Z])""")
+    private val gluedYearCapitalRegex = Regex("""(\b(?:19|20)\d{2})([A-Z][a-z])""")
+    private val embeddedTweetRegex = Regex("""\([^)]*https?://t\.co/\S+[^)]*\)\s*(?:https?://t\.co/\S+\s*)?[—–-]+\s*[^()]+\(@\w+\)\s+[A-Za-z]+\s+\d{1,2},\s*\d{4}""")
     private val newlineSplitRegex = Regex("""\n+""")
 
     private const val USER_AGENT =
@@ -161,12 +164,14 @@ object ArticleExtractor {
             }
         }
 
-        val title = sequenceOf(
-            doc.selectFirst("meta[property=og:title]")?.attr("content"),
-            doc.selectFirst("h1")?.text(),
-            doc.title().substringBefore(" | ").substringBefore(" — ").substringBefore(" - "),
-            fallbackTitle,
-        ).mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }.firstOrNull() ?: host
+        val title = unescapeHtmlEntities(
+            sequenceOf(
+                doc.selectFirst("meta[property=og:title]")?.attr("content"),
+                doc.selectFirst("h1")?.text(),
+                doc.title().substringBefore(" | ").substringBefore(" — ").substringBefore(" - "),
+                fallbackTitle,
+            ).mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }.firstOrNull() ?: host,
+        )
 
         // Replace <pre><code> blocks with a concise spoken placeholder so students don't hear punctuation soup.
         doc.select("pre").forEach { pre ->
@@ -235,11 +240,12 @@ object ArticleExtractor {
             sourceLabel = host,
             paragraphs = if (paragraphs.isNotEmpty()) paragraphs else extractBrSeparatedProse(doc),
         )
-        // Prefer JSON-LD only when it has nearly the full story (avoids short teaser snippets hiding full articles).
+        // Prefer DOM when it has most of the story (preserves real <h2>/<p> boundaries vs stripped JSON-LD).
+        // Fall back to JSON-LD only when DOM is missing or clearly truncated (e.g. teaser/JS wall).
         if (jsonLdCandidate != null) {
             val jsonLen = jsonLdCandidate.paragraphs.sumOf { it.length }
             val domLen = domResult.paragraphs.sumOf { it.length }
-            if (domLen == 0 || jsonLen >= (domLen * 0.75f).toInt()) {
+            if (domLen == 0 || (domLen < 250 && jsonLen >= 250) || jsonLen >= (domLen * 1.45f).toInt()) {
                 return jsonLdCandidate
             }
         }
@@ -413,10 +419,12 @@ object ArticleExtractor {
             if (body.length < 250) continue
             val paragraphs = splitJsonLdBody(body)
             if (paragraphs.isEmpty() || paragraphs.sumOf { it.length } < 200) continue
-            val title = headline?.trim()?.takeIf { it.isNotEmpty() }
-                ?: fallbackTitle?.trim()?.takeIf { it.isNotEmpty() }
-                ?: doc.selectFirst("h1")?.text()?.trim()?.takeIf { it.isNotEmpty() }
-                ?: host
+            val title = unescapeHtmlEntities(
+                headline?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: fallbackTitle?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: doc.selectFirst("h1")?.text()?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: host,
+            )
             return ExtractedText(
                 key = "web:$url",
                 title = title,
@@ -428,11 +436,25 @@ object ArticleExtractor {
         return null
     }
 
+    /** Decodes single- and double-escaped HTML entities (e.g., `IMD&amp;#039;s` -> `IMD's`). */
+    internal fun unescapeHtmlEntities(raw: String): String {
+        var current = raw
+        repeat(2) {
+            if ('&' !in current) return current
+            val decoded = Parser.unescapeEntities(current, false)
+            if (decoded == current) return current
+            current = decoded
+        }
+        return current
+    }
+
     internal fun splitJsonLdBody(body: String): List<String> {
-        val normalizedBody = body
+        val normalizedBody = unescapeHtmlEntities(body)
             .replace("\r\n", "\n")
-            // Split glued JSON-LD paragraphs (e.g. "drones.In a statement" -> "drones.\nIn a statement").
+            .replace(embeddedTweetRegex, "\n")
+            // Split glued JSON-LD paragraphs (e.g. "drones.In a statement", "28.VIDEO", "2026Fog").
             .replace(gluedJsonLdSentenceRegex, "$1\n$2")
+            .replace(gluedYearCapitalRegex, "$1\n$2")
         val out = mutableListOf<String>()
         for (rawLine in normalizedBody.split(newlineSplitRegex)) {
             val line = rawLine.replace(multiSpaceRegex, " ").trim()
@@ -456,9 +478,9 @@ object ArticleExtractor {
         RegexOption.IGNORE_CASE,
     )
 
-    /** If a paragraph contains a trailing "Thanks for reading..." sign-off, returns only the real text before it. */
+    /** If a paragraph contains a trailing sign-off or publisher promo footer, returns only the real text before it. */
     private fun trimTrailingSignOff(text: String): String? {
-        val match = inlineSignOffRegex.find(text) ?: return null
+        val match = inlineSignOffRegex.find(text) ?: inlineFooterStartRegex.find(text) ?: return null
         return text.substring(0, match.range.first).trim()
     }
 
@@ -490,13 +512,18 @@ object ArticleExtractor {
             RegexOption.IGNORE_CASE,
         ),
         Regex(
-            """^(?:thanks\s+for\s+reading\b|thank\s+you\s+for\s+reading\b|you\s+can\s+get\s+more\s+.*in\s+my\s+(?:popular\s+)?newsletter\b|want\s+more\s+like\s+this\?\s+subscribe\b|enjoyed\s+this\s+(?:article|essay|post)\?\s+(?:subscribe|sign\s+up|share)\b|if\s+you\s+enjoyed\s+this\s+(?:article|essay|post).*(?:newsletter|subscribe)\b)""",
+            """^(?:thanks\s+for\s+reading\b|thank\s+you\s+for\s+reading\b|you\s+can\s+get\s+more\s+.*in\s+my\s+(?:popular\s+)?newsletter\b|want\s+more\s+like\s+this\?\s+subscribe\b|enjoyed\s+this\s+(?:article|essay|post)\?\s+(?:subscribe|sign\s+up|share)\b|if\s+you\s+enjoyed\s+this\s+(?:article|essay|post).*(?:newsletter|subscribe)\b|more\s+from\s+[^:]{2,40}:\s+follow\s+the\s+latest\b)""",
             RegexOption.IGNORE_CASE,
         ),
     )
 
+    private val inlineFooterStartRegex = Regex(
+        """\s*(?:more\s+from\s+[^:]{2,40}:\s+follow\s+the\s+latest\b|essential\s+business\s+intelligence,.*watch\s+business\s+news\s+live\b|thanks\s+for\s+reading\b|thank\s+you\s+for\s+reading\b).*$""",
+        RegexOption.IGNORE_CASE,
+    )
+
     internal fun isEndOfArticleMarker(text: String): Boolean {
-        if (text.length > 220) return false
+        if (text.length > 360) return false
         return endOfArticlePatterns.any { it.containsMatchIn(text) }
     }
 
@@ -512,11 +539,12 @@ object ArticleExtractor {
         Regex("""\b(?:follow\s+us\s+on|follow\s+the\s+latest\s+.*news|watch\s+business\s+news\s+live|join\s+our\s+(?:whatsapp|telegram)|download\s+(?:the|our)\s+app|all\s+rights\s+reserved)\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(?:your\s+privacy\s+is\s+important|review\s+our\s+terms\s+of\s+service|privacy\s+policy|by\s+continuing,?\s+you\s+agree|do\s+not\s+sell\s+or\s+share|opt\s+out\s+of\s+the\s+sale|sharing\s+of\s+personal\s+information|inform\s+the\s+ads\s+you\s+see|accept\s+all\s+cookies|manage\s+(?:your\s+)?cookie\s+preferences|we\s+use\s+cookies)\b""", RegexOption.IGNORE_CASE),
         Regex("""^(?:read\s+more|also\s+read|related\s+(?:topics|stories|articles)|recommended|trending|advertisement|sponsored)\s*[:|—-]?.*""", RegexOption.IGNORE_CASE),
+        Regex("""^(?:READ|VIDEO|WATCH)\s*[,:|—-]\s+.*"""),
         Regex("""^(?:comments|share\s+this\s+article|print|e-?paper|subscribe|sign\s+in|log\s+in)\b.*""", RegexOption.IGNORE_CASE),
     )
 
     internal fun isNewsBoilerplate(text: String): Boolean {
-        if (text.length > 260) return false
+        if (text.length > 420) return false
         return boilerplatePatterns.any { it.containsMatchIn(text) }
     }
 

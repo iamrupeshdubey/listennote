@@ -18,6 +18,10 @@ object SpeechNormalizer {
     private val bullets = Regex("""[•▪●◦‣∙■□➢►]""")
     private val dashBetweenWords = Regex("""\s+[–—]\s+|(?<=\w)—(?=\w)""")
     private val numericRange = Regex("""(\d)\s*[–—]\s*(\d)""")
+    private val hyphenUnitRange = Regex(
+        """(\d+)\s*-\s*(\d+)(?=\s+(?:degrees?|percent|%|years?|months?|weeks?|days?|hours?|minutes?|mins?|seconds?|secs?|GB|MB|KB|TB|km|cm|mm|m|kg|g|ml|l|times|people|items|steps|words|pages|sentences|USD|INR|Rs\.?)\b)""",
+        RegexOption.IGNORE_CASE,
+    )
     private val spaces = Regex("""\s+""")
     private val spaceBeforePunctuation = Regex("""\s+([,.;:!?])""")
 
@@ -117,6 +121,9 @@ object SpeechNormalizer {
         if ('–' in t || '—' in t) {
             t = numericRange.replace(t, "$1 to $2")
             t = dashBetweenWords.replace(t, ", ")
+        }
+        if ('-' in t) {
+            t = hyphenUnitRange.replace(t, "$1 to $2")
         }
         if (hasExtraWhitespace(t)) {
             t = spaces.replace(t, " ").trim()

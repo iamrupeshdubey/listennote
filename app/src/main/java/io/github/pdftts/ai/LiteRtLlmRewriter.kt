@@ -50,6 +50,15 @@ object NarratorGuidelines {
           Output: "On performance, latency stays around 12 milliseconds while using 4 gigabytes of RAM."
     """.trimIndent()
 
+    /** Short prompt tuned for 0.6B–0.8B models on budget CPUs (~75 tokens vs ~350) so prefill never triggers the 45s watchdog. */
+    val COMPACT_CHUNK_POLISH_PROMPT = """
+        Adapt this text for eyes-free earbud listening. Keep all facts, dates, and prepositions (like after/before).
+        ONLY for numbered lists (1., 2., 3.) or steps, use "First,", "Second,", "Finally,". Do NOT add "First," to ordinary paragraphs.
+        Turn bullets and table rows into plain sentences; drop "see below", links, "Also read", "VIDEO,", "READ,", tweet handles, and [12].
+        Output only clean spoken prose. No markdown, no labels, no stage tags.
+        If the whole chunk is junk, reply: SKIP
+    """.trimIndent()
+
     val BRIEFING_SUMMARY_PROMPT = """
         You are ListenNote, an engaging audiobook host creating a crisp, eyes-free spoken briefing for students listening with earbuds who cannot see the page.
         Summarize the full text below into a cohesive audiobook-style briefing (6 to 10 smooth, natural spoken sentences).
@@ -58,6 +67,13 @@ object NarratorGuidelines {
         2. MAKE IT SELF-CONTAINED BY EAR: explain the main topic, key findings, steps, important context, and takeaway clearly for a listener who cannot see any charts, tables, or screen text.
         3. USE SPOKEN FLOW: replace numbered lists or bullets with smooth transitions like "First,", "Second,", "Next,", and "Finally,". Explain formulas, tables, units, and technical terms in natural everyday English.
         4. OUTPUT only the spoken briefing as flowing sentences. No markdown, no bullets, no numbered prefixes, no headings, no stage directions, and no intro filler like "Here is a summary".
+    """.trimIndent()
+
+    /** Short briefing prompt tuned for 0.6B–0.8B models on budget CPUs so summary finishes well inside the watchdog. */
+    val COMPACT_BRIEFING_SUMMARY_PROMPT = """
+        Give a short, eyes-free spoken summary (4 to 6 smooth sentences) of the article for someone listening with earbuds.
+        Keep key facts and numbers. Use spoken flow ("First,", "Second,", "Finally,") instead of lists or bullets.
+        Ignore ads, links, "More from", and photo credits. Output only the summary.
     """.trimIndent()
 
     /** True when the model replied with SKIP to drop pure boilerplate. */
@@ -224,6 +240,8 @@ class LiteRtLlmRewriter(
                     lastThrowable = e
                     Log.w(TAG, "LiteRT-LM failed on $backendLabel for ${profile.id}: ${e.message}", e)
                 }
+                // Don't double a 60s+ wait by retrying GPU/CPU after a watchdog timeout or user cancel.
+                if (cancelRequested || isTimeoutError(lastThrowable)) break
             }
             val detail = formatError(lastThrowable) ?: "unknown error"
             val fb = fallback.rewriteWithMeta(segments, mode, onProgress)
@@ -232,6 +250,11 @@ class LiteRtLlmRewriter(
                 usedLlm = false,
             )
         }
+    }
+
+    private fun isTimeoutError(t: Throwable?): Boolean {
+        val msg = t?.message ?: return false
+        return msg.contains("timed out", ignoreCase = true) || msg.contains("CANCELLED", ignoreCase = true)
     }
 
     private fun formatError(t: Throwable?): String? {
@@ -254,11 +277,12 @@ class LiteRtLlmRewriter(
     ): PolishOutcome = coroutineScope {
         val ordinalizedSegments = FormulaAndCodeCleaner.convertNumberedSegmentsForSpeech(segments)
         // For typical articles, send the whole text in 1 pass when it fits inside maxOutTokens headroom.
+        // Use tighter chunks on compact models (0.6B–0.8B) so CPU prefill + decode finish well inside the 45s watchdog.
         val totalCleanChars = ordinalizedSegments.sumOf { it.text.length }
-        val singleShotLimit = if (isLargeModel) 3_200 else 1_800
-        val targetChars = if (isLargeModel) 1_100 else 650
-        val maxLlmChunks = if (isLargeModel) 8 else 5
-        val maxTokenCeiling = if (isLargeModel) 1_280 else 768
+        val singleShotLimit = if (isLargeModel) 3_200 else 600
+        val targetChars = if (isLargeModel) 1_100 else 320
+        val maxLlmChunks = if (isLargeModel) 8 else 6
+        val maxTokenCeiling = if (isLargeModel) 1_280 else 420
 
         val chunks = mutableListOf<List<Segment>>()
         if (totalCleanChars <= singleShotLimit) {
@@ -279,7 +303,10 @@ class LiteRtLlmRewriter(
         }
 
         val convConfig = ConversationConfig(
-            systemInstruction = Contents.of(NarratorGuidelines.CHUNK_POLISH_PROMPT),
+            systemInstruction = Contents.of(
+                if (isLargeModel) NarratorGuidelines.CHUNK_POLISH_PROMPT
+                else NarratorGuidelines.COMPACT_CHUNK_POLISH_PROMPT,
+            ),
             thinkingConfig = ThinkingConfig(enableThinking = false),
         )
         val out = mutableListOf<Segment>()
@@ -334,8 +361,8 @@ class LiteRtLlmRewriter(
                     endsParagraph = sIdx == sentences.lastIndex,
                 )
             }
-            // Stream multi-chunk Smart mode output immediately so playback starts on chunk 1.
-            if (chunks.size > 1 && out.isNotEmpty() && chunkIdx < chunks.lastIndex) {
+            // Stream multi-chunk Smart mode output only once at least one real LLM chunk succeeded.
+            if (chunks.size > 1 && out.isNotEmpty() && chunkIdx < chunks.lastIndex && llmSuccessCount > 0) {
                 onChunkReady(out.toList(), "$displayName · ${chunkIdx + 1}/${chunks.size}")
             }
         }
@@ -352,7 +379,7 @@ class LiteRtLlmRewriter(
         isLargeModel: Boolean,
         onProgress: (done: Int, total: Int) -> Unit,
     ): BriefingOutcome {
-        val maxInput = if (isLargeModel) 5_000 else 3_000
+        val maxInput = if (isLargeModel) 5_000 else 1_600
         val sourceBuilder = StringBuilder(minOf(maxInput, 512))
         for (seg in FormulaAndCodeCleaner.convertNumberedSegmentsForSpeech(segments)) {
             if (sourceBuilder.length >= maxInput) break
@@ -363,12 +390,16 @@ class LiteRtLlmRewriter(
         }
         val sourceText = if (sourceBuilder.length > maxInput) sourceBuilder.substring(0, maxInput) else sourceBuilder.toString()
         val convConfig = ConversationConfig(
-            systemInstruction = Contents.of(NarratorGuidelines.BRIEFING_SUMMARY_PROMPT),
+            systemInstruction = Contents.of(
+                if (isLargeModel) NarratorGuidelines.BRIEFING_SUMMARY_PROMPT
+                else NarratorGuidelines.COMPACT_BRIEFING_SUMMARY_PROMPT,
+            ),
             thinkingConfig = ThinkingConfig(enableThinking = false),
         )
         onProgress(1, 2)
+        val maxOut = if (isLargeModel) 512 else 240
         val replyResult = runCatching {
-            sendWithTimeout(engine, convConfig, sourceText, maxOutputTokens = 512, timeoutMs = BRIEFING_TIMEOUT_MS)
+            sendWithTimeout(engine, convConfig, sourceText, maxOutputTokens = maxOut, timeoutMs = BRIEFING_TIMEOUT_MS)
         }
         onProgress(2, 2)
         val raw = replyResult.getOrElse { err ->
@@ -442,8 +473,8 @@ class LiteRtLlmRewriter(
 
     companion object {
         private const val TAG = "LiteRtLlmRewriter"
-        private const val CHUNK_TIMEOUT_MS = 45_000L
-        private const val BRIEFING_TIMEOUT_MS = 60_000L
+        private const val CHUNK_TIMEOUT_MS = 60_000L
+        private const val BRIEFING_TIMEOUT_MS = 75_000L
         private val sentenceSplitRegex = Regex("""(?<=[.!?])\s+""")
         private val whitespaceCollapseRegex = Regex("""\s+""")
     }
