@@ -707,8 +707,12 @@ class ReaderPlayer(
         Phonemizer.initialize(EspeakDataInstaller.ensureInstalled(context))
         val dir = voices.installDir(pack.id) ?: throw IOException("Voice is not installed")
         val savedThreads = settings.ttsThreads(pack.engine.name, SpeechEngine.THREAD_PROBE_VERSION)
-        val threads = savedThreads ?: resolveOptimalThreads(pack, dir)
-        return SpeechEngine.load(pack, dir, threads).also {
+        val loaded = if (savedThreads != null) {
+            SpeechEngine.load(pack, dir, savedThreads)
+        } else {
+            loadAndProbeOptimalEngine(pack, dir)
+        }
+        return loaded.also {
             engine = it
             loadedPackId = pack.id
             lastSampleRate = it.sampleRate
@@ -716,36 +720,55 @@ class ReaderPlayer(
         }
     }
 
-    /** One-time efficiency-first thread benchmark for Kokoro (picks coolest count that beats real time). */
-    private fun resolveOptimalThreads(pack: VoicePack, dir: File): Int {
+    /**
+     * One-time efficiency-first thread probe that starts on the recommended count
+     * and stops immediately on slow CPUs (reusing the already-loaded engine to avoid
+     * a 2-minute cold-start wait on budget phones).
+     */
+    private fun loadAndProbeOptimalEngine(pack: VoicePack, dir: File): SpeechEngine {
         val candidates = SpeechEngine.probeCandidates(pack.engine)
-        if (candidates.size < 2) return SpeechEngine.recommendedThreads(pack.engine)
         val defaultThreads = SpeechEngine.recommendedThreads(pack.engine)
-        val probeText = "This quick check selects the coolest smooth voice setting for your phone."
+        if (candidates.size < 2) {
+            return SpeechEngine.load(pack, dir, defaultThreads)
+        }
+        val probeText = "This quick check picks the smoothest setting for your phone."
         val speakerId = pack.speakers.firstOrNull()?.id ?: 0
         val measurements = mutableListOf<Pair<Int, Float>>()
-        for (threads in candidates) {
+        var lastLoaded: SpeechEngine? = null
+        var lastLoadedThreads = -1
+        for ((idx, threads) in candidates.withIndex()) {
+            val probeEngine = runCatching { SpeechEngine.load(pack, dir, threads) }.getOrNull() ?: continue
             val rtf = runCatching {
-                val probeEngine = SpeechEngine.load(pack, dir, threads)
-                try {
-                    // One short warm-up run so graph/allocator init doesn't skew timing.
-                    probeEngine.synthesize("Hello.", speakerId, 1.0f)
-                    val t0 = System.nanoTime()
-                    val pcm = probeEngine.synthesize(probeText, speakerId, 1.0f)
-                    val elapsedSec = (System.nanoTime() - t0) / 1_000_000_000f
-                    val audioSec = pcm.size.toFloat() / probeEngine.sampleRate.coerceAtLeast(1)
-                    if (audioSec > 0.25f) elapsedSec / audioSec else Float.NaN
-                } finally {
-                    probeEngine.release()
+                val t0 = System.nanoTime()
+                val pcm = probeEngine.synthesize(probeText, speakerId, 1.0f)
+                val elapsedSec = (System.nanoTime() - t0) / 1_000_000_000f
+                val audioSec = pcm.size.toFloat() / probeEngine.sampleRate.coerceAtLeast(1)
+                if (audioSec > 0.25f) elapsedSec / audioSec else Float.NaN
+            }.getOrNull() ?: Float.NaN
+
+            Log.i(TAG, "Kokoro efficiency probe: $threads threads -> RTF=${if (rtf.isFinite()) "%.2f".format(rtf) else "n/a"}")
+            if (rtf.isFinite() && rtf > 0f) {
+                measurements += threads to rtf
+                // On slow/budget CPUs (e.g. Snapdragon 665), skip extra probes and reuse this engine immediately.
+                if (idx == 0 && rtf > SpeechEngine.SLOW_CPU_EARLY_STOP_RTF) {
+                    Log.i(TAG, "Kokoro slow CPU detected (RTF=${"%.2f".format(rtf)}); reusing $threads threads without extra probes")
+                    settings.saveTtsThreads(pack.engine.name, threads, SpeechEngine.THREAD_PROBE_VERSION)
+                    return probeEngine
                 }
-            }.getOrNull() ?: continue
-            Log.i(TAG, "Kokoro efficiency probe: $threads threads -> RTF=${"%.2f".format(rtf)}")
-            if (rtf.isFinite() && rtf > 0f) measurements += threads to rtf
+            }
+            if (idx == candidates.lastIndex) {
+                lastLoaded = probeEngine
+                lastLoadedThreads = threads
+            } else {
+                probeEngine.release()
+            }
         }
         val bestThreads = SpeechEngine.pickEfficientThreads(measurements, defaultThreads)
         Log.i(TAG, "Kokoro selected $bestThreads threads (target RTF <= ${SpeechEngine.EFFICIENT_RTF_TARGET})")
         settings.saveTtsThreads(pack.engine.name, bestThreads, SpeechEngine.THREAD_PROBE_VERSION)
-        return bestThreads
+        if (lastLoaded != null && lastLoadedThreads == bestThreads) return lastLoaded
+        lastLoaded?.release()
+        return SpeechEngine.load(pack, dir, bestThreads)
     }
 
     private fun fail(message: String) {

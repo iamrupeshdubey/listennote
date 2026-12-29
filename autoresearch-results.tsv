@@ -1,0 +1,4 @@
+iteration	commit	metric	delta	status	guard	description
+0	5567e03	30995536	0	baseline	pass	Baseline ARM64 release APK bytes (59/59 unit tests passing)
+1	29b45e6	26843442	-4152094	keep	pass	Exclude unused BouncyCastle PQC (sike/picnic) and x509 resources
+2	ab1b471	26655986	-187456	keep	pass	Filter AndroidX/Material locales to en and strip residual META-INF/DebugProbesKt.bin

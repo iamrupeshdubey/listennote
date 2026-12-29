@@ -223,7 +223,7 @@ class DocumentRepository(
                             if (mode != RewriteMode.FULL_READ && !streamedAny.get()) {
                                 _state.value = DocumentState.Loading(
                                     label = if (mode == RewriteMode.KEY_TAKEAWAYS) "Summarizing with $engineName…"
-                                    else "Polishing with $engineName ($done/$total)…",
+                                    else "Polishing with $engineName…",
                                     pagesDone = done,
                                     pageCount = total,
                                 )
@@ -354,7 +354,7 @@ class DocumentRepository(
                     if (mode != RewriteMode.FULL_READ) {
                         _state.value = DocumentState.Loading(
                             label = if (mode == RewriteMode.KEY_TAKEAWAYS) "Summarizing with $engineName…"
-                            else "Polishing with $engineName ($done/$total)…",
+                            else "Polishing with $engineName…",
                             pagesDone = done,
                             pageCount = total,
                         )

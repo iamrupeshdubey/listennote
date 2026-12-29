@@ -589,4 +589,16 @@ class ListenNotePipelineTest {
         assertTrue(cleaned.contains("less than or equal to"))
         assertFalse(cleaned.contains("[12]"))
     }
+
+    @Test
+    fun `narrator guidelines strip leaked script headers and reject dropped openers`() {
+        val leaked = "ListenNote:\n[Start of audiobook script]\n[pause]\nMachine learning runs locally on phones."
+        assertEquals(
+            "Machine learning runs locally on phones.",
+            io.github.pdftts.ai.NarratorGuidelines.cleanModelOutput(leaked),
+        )
+        val original = "First important sentence stays here. Second sentence follows cleanly. Third sentence wraps up the point."
+        val droppedOpener = "Second sentence follows cleanly. Third sentence wraps up the point."
+        assertEquals(original, io.github.pdftts.ai.NarratorGuidelines.acceptPolishedChunk(original, droppedOpener))
+    }
 }

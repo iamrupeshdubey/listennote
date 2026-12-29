@@ -92,14 +92,15 @@ class SpeechEngine private constructor(
         }
 
         /**
-         * Candidate thread counts for the one-time efficiency-first Kokoro benchmark
-         * (lowest count first so we prefer cooler cores whenever real-time speed has headroom).
+         * Candidate thread counts for the one-time efficiency-first Kokoro benchmark.
+         * Starts at 3 (best perf/watt on big.LITTLE chips) so slow CPUs can stop early.
          */
         fun probeCandidates(engine: EngineType): List<Int> {
             if (engine != EngineType.KOKORO) return emptyList()
             val cores = Runtime.getRuntime().availableProcessors()
             return when {
-                cores >= 6 -> listOf(2, 3, 4, 6)
+                cores >= 8 -> listOf(3, 2, 4, 6)
+                cores >= 6 -> listOf(3, 2, 4)
                 cores >= 4 -> listOf(2, 3, 4)
                 else -> emptyList()
             }
@@ -125,7 +126,8 @@ class SpeechEngine private constructor(
         }
 
         /** Bump whenever thread-probing policy changes so existing installs re-measure once. */
-        const val THREAD_PROBE_VERSION = 2
+        const val THREAD_PROBE_VERSION = 3
         const val EFFICIENT_RTF_TARGET = 0.55f
+        const val SLOW_CPU_EARLY_STOP_RTF = 1.8f
     }
 }

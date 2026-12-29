@@ -61,19 +61,33 @@ object NarratorGuidelines {
     }
 
     private val markdownBulletRegex = Regex("""^\s*[-*•]\s+""", RegexOption.MULTILINE)
+    private val leakedHeaderLineRegex = Regex(
+        """^\s*(?:listen\s*note|audiobook\s*script|script|narration|rewritten|summary|here\s+is\s+(?:the|a)\s+(?:summary|briefing|script))\s*[:—-]*\s*$""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE),
+    )
+    private val leakedInlinePrefixRegex = Regex(
+        """^(?:listen\s*note|audiobook\s*script|script|narration|rewritten|summary|here\s+is\s+(?:the|a)\s+(?:summary|briefing|script))\s*:\s*""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val stageTagRegex = Regex(
+        """\[\s*(?:(?:start|end)\s+of\b[^]]*|pause|beat|silence|music|sfx|tone\b[^]]*|narrator\b[^]]*|voice\b[^]]*)\s*]""",
+        RegexOption.IGNORE_CASE,
+    )
 
-    /** Strips accidental markdown fences/labels smaller models occasionally emit. */
+    /** Strips accidental markdown fences, leaked labels, and stage tags smaller models emit. */
     fun cleanModelOutput(raw: String): String {
         var t = raw.trim()
-        t = t.removePrefix("Rewritten:").removePrefix("Summary:").removePrefix("Here is the summary:").trim()
+        t = stageTagRegex.replace(t, "")
+        t = leakedHeaderLineRegex.replace(t, "")
+        t = leakedInlinePrefixRegex.replace(t.trim(), "")
         t = markdownBulletRegex.replace(t, "")
         t = t.replace("**", "").replace("__", "").replace("`", "")
-        return t.trim()
+        return t.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ").trim()
     }
 
     /**
      * Safety net for Smart mode: rejects accidental summarization or truncation
-     * so the LLM never throws away most of a real article chunk.
+     * (like a small model dropping the opening sentence) so real content stays intact.
      */
     fun acceptPolishedChunk(original: String, reply: String?): String? {
         if (reply.isNullOrBlank()) return original
@@ -82,7 +96,7 @@ object NarratorGuidelines {
             return if (original.length <= 220) null else original
         }
         val cleaned = cleanModelOutput(reply)
-        val minKeep = (original.length * 0.60f).toInt().coerceAtLeast(20)
+        val minKeep = (original.length * 0.72f).toInt().coerceAtLeast(20)
         val maxExpand = original.length * 3 + 160
         return if (cleaned.length in minKeep..maxExpand) cleaned else original
     }
@@ -140,8 +154,17 @@ class LiteRtLlmRewriter(
                 return@withContext fallback.rewriteWithMeta(segments, mode, onProgress)
             }
             Engine.setNativeMinLogSeverity(LogSeverity.ERROR)
-            // Prefer GPU (OpenCL/ML Drift) for ~2x faster inference & lower RAM; fall back cleanly to CPU.
-            val backends = listOf("GPU" to Backend.GPU(), "CPU" to Backend.CPU())
+            // On compact models (< 600 MB, e.g. Qwen 3 0.6B on 4 GB phones), prefer CPU first to avoid
+            // slow OpenCL shader compilation / 45 s GPU timeouts; keep GPU first on larger flagship models.
+            val backends = if (profile.downloadSizeMb < 600) {
+                listOf("CPU" to Backend.CPU(), "GPU" to Backend.GPU())
+            } else {
+                listOf("GPU" to Backend.GPU(), "CPU" to Backend.CPU())
+            }
+            val shortName = profile.name
+                .replace(" (INT4)", "")
+                .replace(" (INT8)", "")
+                .replace(" (4/8-bit)", "")
             var lastThrowable: Throwable? = null
             for ((backendLabel, backend) in backends) {
                 if (cancelRequested) break
@@ -154,7 +177,7 @@ class LiteRtLlmRewriter(
                     Engine(engineConfig).use { engine ->
                         engine.initialize()
                         if (cancelRequested) return@withContext fallback.rewriteWithMeta(segments, mode, onProgress)
-                        val displayName = "${profile.name} ($backendLabel)"
+                        val displayName = "$shortName · $backendLabel"
                         val result = when (mode) {
                             RewriteMode.SMART_FAST -> {
                                 val (rewritten, succeeded, lastErr) = polishChunksWithLlm(
