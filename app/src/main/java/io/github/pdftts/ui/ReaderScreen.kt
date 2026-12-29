@@ -3,11 +3,13 @@ package io.github.pdftts.ui
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -144,7 +146,13 @@ fun ReaderScreen(
                                 modifier = Modifier.weight(1f, fill = false),
                             ) {
                                 Text(
-                                    text = if (doc.usedLlm) "AI · ${doc.engineLabel}" else doc.engineLabel,
+                                    text = if (doc.usedLlm) {
+                                        doc.engineLabel
+                                            .replace("Qwen 3 ", "Q3 ")
+                                            .replace("Qwen 3.5 ", "Q3.5 ")
+                                            .replace("Gemma 4 ", "G4 ")
+                                            .replace(" IT", "")
+                                    } else doc.engineLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (doc.usedLlm) MaterialTheme.colorScheme.onPrimaryContainer
                                     else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -446,16 +454,40 @@ private fun DocumentText(document: LoadedDocument, player: PlayerState, onSeek: 
             val isBookmarked = segment.index in bookmarkedSet
             val pageBreak = listIdx > 0 && document.segments[listIdx - 1].page != segment.page
             if (pageBreak) PageDivider(segment.page)
+            val rowBg by animateColorAsState(
+                targetValue = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                animationSpec = tween(durationMillis = 200),
+                label = "sentenceHighlight",
+            )
+            val textColor by animateColorAsState(
+                targetValue = when {
+                    isCurrent -> MaterialTheme.colorScheme.onPrimaryContainer
+                    isHeading -> MaterialTheme.colorScheme.onBackground
+                    else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f)
+                },
+                animationSpec = tween(durationMillis = 200),
+                label = "sentenceTextColor",
+            )
             Row(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .background(if (isCurrent) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                    .background(rowBg)
                     .clickable { onSeek(segment.index) }
                     .padding(horizontal = 10.dp, vertical = if (isHeading) 8.dp else 5.dp)
                     .padding(bottom = if (segment.endsParagraph) 10.dp else 0.dp),
                 verticalAlignment = Alignment.Top,
             ) {
+                if (isCurrent) {
+                    Box(
+                        Modifier
+                            .padding(top = 4.dp, end = 8.dp)
+                            .width(3.dp)
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                }
                 Text(
                     text = segment.text,
                     style = if (isHeading) {
@@ -468,11 +500,7 @@ private fun DocumentText(document: LoadedDocument, player: PlayerState, onSeek: 
                         isHeading -> FontWeight.SemiBold
                         else -> FontWeight.Normal
                     },
-                    color = when {
-                        isCurrent -> MaterialTheme.colorScheme.onPrimaryContainer
-                        isHeading -> MaterialTheme.colorScheme.onBackground
-                        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f)
-                    },
+                    color = textColor,
                     modifier = Modifier.weight(1f),
                 )
                 if (isBookmarked) {
@@ -527,6 +555,7 @@ private fun ControlPanel(
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
         tonalElevation = 4.dp,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         modifier = Modifier.fillMaxWidth(),

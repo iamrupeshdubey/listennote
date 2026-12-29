@@ -10,6 +10,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -100,13 +109,23 @@ class MainActivity : ComponentActivity() {
                     snackbarHost = { SnackbarHost(snackbar) },
                     bottomBar = {
                         Column {
-                            if (activeTab != ListenNoteTab.PLAYER && activeDoc != null) {
-                                MiniPlayerBar(
-                                    title = activeDoc.title,
-                                    isPlaying = playerState.isActive,
-                                    onPlayPause = { viewModel.togglePlayPause() },
-                                    onOpenPlayer = { activeTab = ListenNoteTab.PLAYER },
-                                )
+                            AnimatedVisibility(
+                                visible = activeTab != ListenNoteTab.PLAYER && activeDoc != null,
+                                enter = slideInVertically { it / 2 } + fadeIn(tween(180)),
+                                exit = slideOutVertically { it / 2 } + fadeOut(tween(150)),
+                            ) {
+                                if (activeDoc != null) {
+                                    val progress = if (playerState.segmentCount > 1) {
+                                        (playerState.index.toFloat() / (playerState.segmentCount - 1)).coerceIn(0f, 1f)
+                                    } else 0f
+                                    MiniPlayerBar(
+                                        title = activeDoc.title,
+                                        progress = progress,
+                                        isPlaying = playerState.isActive,
+                                        onPlayPause = { viewModel.togglePlayPause() },
+                                        onOpenPlayer = { activeTab = ListenNoteTab.PLAYER },
+                                    )
+                                }
                             }
                             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                                 NavigationBarItem(
@@ -131,8 +150,13 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                 ) { padding ->
-                    Box(Modifier.fillMaxSize().padding(padding)) {
-                        when (activeTab) {
+                    Crossfade(
+                        targetState = activeTab,
+                        animationSpec = tween(durationMillis = 180),
+                        label = "tabTransition",
+                        modifier = Modifier.fillMaxSize().padding(padding),
+                    ) { tab ->
+                        when (tab) {
                             ListenNoteTab.LIBRARY -> LibraryScreen(
                                 items = libraryItems,
                                 activeKey = activeDoc?.key,
@@ -212,6 +236,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MiniPlayerBar(
     title: String,
+    progress: Float,
     isPlaying: Boolean,
     onPlayPause: () -> Unit,
     onOpenPlayer: () -> Unit,
@@ -219,42 +244,51 @@ private fun MiniPlayerBar(
     Surface(
         color = MaterialTheme.colorScheme.primaryContainer,
         shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
         tonalElevation = 4.dp,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .clickable(onClick = onOpenPlayer),
     ) {
-        Row(
-            Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (isPlaying) {
-                MiniWaveform(Modifier.height(14.dp))
-                Spacer(Modifier.width(10.dp))
-            } else {
-                Icon(
-                    painterResource(R.drawable.ic_headphones),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(10.dp))
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+        Column {
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.1f),
             )
-            IconButton(onClick = onPlayPause) {
-                Icon(
-                    painterResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
-                    contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = MaterialTheme.colorScheme.primary,
+            Row(
+                Modifier.padding(start = 14.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isPlaying) {
+                    MiniWaveform(Modifier.height(14.dp))
+                    Spacer(Modifier.width(10.dp))
+                } else {
+                    Icon(
+                        painterResource(R.drawable.ic_headphones),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                IconButton(onClick = onPlayPause) {
+                    Icon(
+                        painterResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
+                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
     }

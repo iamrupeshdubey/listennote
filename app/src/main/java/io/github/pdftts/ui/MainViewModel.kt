@@ -52,6 +52,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _preRenderWhileCharging = MutableStateFlow(settings.preRenderWhileCharging)
     val preRenderWhileCharging: StateFlow<Boolean> = _preRenderWhileCharging.asStateFlow()
 
+    private val _audioCacheBytes = MutableStateFlow(player.audioCacheBytes())
+    val audioCacheBytes: StateFlow<Long> = _audioCacheBytes.asStateFlow()
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages
 
@@ -129,6 +132,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    fun refreshAudioCacheBytes() {
+        _audioCacheBytes.value = player.audioCacheBytes()
+    }
+
+    fun clearAudioCache() {
+        player.clearAudioCache()
+        _audioCacheBytes.value = 0L
+        _messages.tryEmit("Cleared cached audio (voices & AI models kept)")
+    }
+
     // --- On-Device LLMs ----------------------------------------------------
 
     fun downloadLlm(profile: LocalLlmProfile) {
@@ -143,7 +156,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         settings.activeLlmId = id
         _activeLlmId.value = id
         _messages.tryEmit(
-            if (id != null) "Active AI Brain: ${profile?.name}"
+            if (id != null) "Active AI Brain: ${profile.name}"
             else "Switched to Fast Built-in Rules (0 MB)",
         )
     }

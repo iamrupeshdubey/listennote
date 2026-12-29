@@ -282,6 +282,14 @@ class ReaderPlayer(
         if (_state.value.isActive) startSession(_state.value.index)
     }
 
+    /** Current persistent audio cache size in bytes (for the storage row in Voices & AI). */
+    fun audioCacheBytes(): Long = audioCache.diskUsageBytes()
+
+    /** Clears synthesized audio cache (keeps downloaded voices, LLMs, and saved text intact). */
+    fun clearAudioCache() {
+        audioCache.clearAll()
+    }
+
     /** Frees native model + L1 RAM cache when idle in background (disk PCM cache stays warm). */
     fun releaseEngineIfIdle() {
         if (_state.value.hasSession) return
@@ -537,7 +545,8 @@ class ReaderPlayer(
                         }
                         streamWaitStartMs = 0L
                         val splitSeek = if (firstAfterSeek && useBatching) {
-                            TtsBatcher.splitFirstClauseForFastSeek(batch.joinedText)
+                            val fastCap = if ((smoothedRtf ?: 0.7f) > 1.5f) 55 else 95
+                            TtsBatcher.splitFirstClauseForFastSeek(batch.joinedText, maxFirstChars = fastCap)
                         } else {
                             null
                         }
@@ -749,6 +758,7 @@ class ReaderPlayer(
             PowerManager.THERMAL_STATUS_NONE
         }
         return when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && thermal >= PowerManager.THERMAL_STATUS_CRITICAL -> 900L
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && thermal >= PowerManager.THERMAL_STATUS_SEVERE -> 450L
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && thermal >= PowerManager.THERMAL_STATUS_MODERATE -> 250L
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && thermal >= PowerManager.THERMAL_STATUS_LIGHT -> 140L

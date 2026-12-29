@@ -19,7 +19,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +31,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,7 +66,9 @@ fun VoicesScreen(viewModel: MainViewModel) {
     val llmStates by viewModel.llmStates.collectAsStateWithLifecycle()
     val activeLlmId by viewModel.activeLlmId.collectAsStateWithLifecycle()
     val preRenderWhileCharging by viewModel.preRenderWhileCharging.collectAsStateWithLifecycle()
+    val audioCacheBytes by viewModel.audioCacheBytes.collectAsStateWithLifecycle()
     val player by viewModel.playerState.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { viewModel.refreshAudioCacheBytes() }
     val previewingVoice by viewModel.previewingVoice.collectAsStateWithLifecycle()
     val memory = viewModel.deviceMemory
     var confirmDeleteVoice by remember { mutableStateOf<VoicePack?>(null) }
@@ -97,26 +102,49 @@ fun VoicesScreen(viewModel: MainViewModel) {
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            "Pre-render while charging",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            "Caches recent saved articles offline only when plugged in — zero battery drain, no Wi-Fi needed.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                "Pre-render while charging",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "Caches recent saved articles offline only when plugged in — zero battery drain, no Wi-Fi needed.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = preRenderWhileCharging,
+                            onCheckedChange = viewModel::setPreRenderWhileCharging,
                         )
                     }
-                    Switch(
-                        checked = preRenderWhileCharging,
-                        onCheckedChange = viewModel::setPreRenderWhileCharging,
+                    HorizontalDivider(
+                        Modifier.padding(vertical = 10.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
                     )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val cacheMb = audioCacheBytes / (1024f * 1024f)
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Offline Audio Cache",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Text(
+                                "${String.format("%.1f", cacheMb)} / 250 MB lossless PCM (keeps voices & AI)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(
+                            onClick = viewModel::clearAudioCache,
+                            enabled = audioCacheBytes > 0L,
+                        ) {
+                            Text("Clear")
+                        }
+                    }
                 }
             }
         }

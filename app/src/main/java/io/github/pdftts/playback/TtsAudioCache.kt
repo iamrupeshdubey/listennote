@@ -9,9 +9,9 @@ import java.nio.ByteOrder
 /**
  * Two-tier bounded cache of synthesized mono float PCM samples:
  * - L1: 24 MB in-memory LRU for <5 ms instant replay & seeking.
- * - L2: 150 MB persistent disk cache (16-bit PCM, half the size of float32)
+ * - L2: 250 MB persistent disk cache (16-bit lossless PCM)
  *   so previously rendered articles play instantaneously even after app restart
- *   on budget phones with zero re-synthesis.
+ *   with zero re-synthesis and zero loss in Kokoro audio quality.
  */
 class TtsAudioCache(
     maxBytes: Int = DEFAULT_MAX_BYTES,
@@ -84,6 +84,25 @@ class TtsAudioCache(
     /** Frees RAM cache only; persistent disk PCM stays warm for instant replay later. */
     fun clearMemory() = cache.evictAll()
 
+    /** Current size of the persistent disk PCM cache in bytes (bounded by [maxDiskBytes]). */
+    fun diskUsageBytes(): Long {
+        val est = diskBytesEstimate
+        if (est >= 0L) return est
+        val dir = diskDir ?: return 0L
+        val total = dir.listFiles { f -> f.isFile && f.name.endsWith(".pcm16") }?.sumOf { it.length() } ?: 0L
+        diskBytesEstimate = total
+        return total
+    }
+
+    /** Clears both in-memory and persistent disk PCM caches (never touches downloaded voices or LLMs). */
+    fun clearAll() {
+        cache.evictAll()
+        val dir = diskDir ?: return
+        dir.listFiles { f -> f.isFile && (f.name.endsWith(".pcm16") || f.name.endsWith(".tmp")) }
+            ?.forEach { it.delete() }
+        diskBytesEstimate = 0L
+    }
+
     fun clear() = cache.evictAll()
 
     private fun pruneDiskCacheIfNeeded(dir: File) {
@@ -112,7 +131,7 @@ class TtsAudioCache(
 
     companion object {
         const val DEFAULT_MAX_BYTES = 24 * 1024 * 1024
-        const val DEFAULT_MAX_DISK_BYTES = 150L * 1024L * 1024L
+        const val DEFAULT_MAX_DISK_BYTES = 250L * 1024L * 1024L
         private const val MAX_ENTRY_BYTES = 4 * 1024 * 1024
 
         internal fun floatToPcm16(samples: FloatArray): ByteArray {

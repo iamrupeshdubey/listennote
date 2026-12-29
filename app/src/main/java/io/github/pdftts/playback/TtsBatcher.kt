@@ -78,14 +78,15 @@ internal object TtsBatcher {
         val trimmed = text.trim()
         if (trimmed.length <= maxFirstChars) return trimmed to null
         val window = trimmed.substring(0, maxFirstChars.coerceAtMost(trimmed.length))
+        val minClauseIdx = (maxFirstChars / 3).coerceAtLeast(18)
         val splitIdx = listOf("; ", ": ", " — ", ", ").mapNotNull { sep ->
-            window.lastIndexOf(sep).takeIf { it >= 35 }?.let { it + sep.length }
+            window.lastIndexOf(sep).takeIf { it >= minClauseIdx }?.let { it + sep.length }
         }.maxOrNull()
-            ?: window.lastIndexOf(' ').takeIf { it >= 40 }?.let { it + 1 }
+            ?: window.lastIndexOf(' ').takeIf { it >= minClauseIdx }?.let { it + 1 }
             ?: return trimmed to null
         val head = trimmed.substring(0, splitIdx).trim()
         val tail = trimmed.substring(splitIdx).trim()
-        return if (head.length >= 25 && tail.length >= 15) head to tail else trimmed to null
+        return if (head.length >= 16 && tail.length >= 12) head to tail else trimmed to null
     }
 
     /** Estimates proportionally distributed PCM frame offsets for each sentence inside a batch. */

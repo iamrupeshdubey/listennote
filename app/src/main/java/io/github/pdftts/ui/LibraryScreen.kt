@@ -1,5 +1,6 @@
 package io.github.pdftts.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -70,6 +71,13 @@ fun LibraryScreen(
 ) {
     var showPasteDialog by remember { mutableStateOf(false) }
     var itemToDelete by remember { mutableStateOf<LibraryItem?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredItems = remember(items, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) items else items.filter {
+            it.title.contains(q, ignoreCase = true) || it.sourceLabel.contains(q, ignoreCase = true)
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -197,6 +205,19 @@ fun LibraryScreen(
             }
         }
 
+        if (items.size >= 3) {
+            item {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search saved articles & PDFs…") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
         // Library Header
         item {
             Row(
@@ -209,7 +230,7 @@ fun LibraryScreen(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = "${items.size} saved",
+                    text = if (searchQuery.isBlank()) "${items.size} saved" else "${filteredItems.size} of ${items.size}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -262,7 +283,7 @@ fun LibraryScreen(
                 }
             }
         } else {
-            items(items, key = { it.key }) { item ->
+            items(filteredItems, key = { it.key }) { item ->
                 LibraryItemCard(
                     item = item,
                     isActive = item.key == activeKey,
@@ -342,6 +363,7 @@ private fun ContinueHeroCard(item: LibraryItem, onClick: () -> Unit) {
     )
     Surface(
         shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).clickable(onClick = onClick),
     ) {
         Box(Modifier.background(gradient).padding(18.dp)) {
@@ -353,6 +375,13 @@ private fun ContinueHeroCard(item: LibraryItem, onClick: () -> Unit) {
                         "CONTINUE · ${item.estimatedMinutes} min",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "${(item.progressFraction * 100).roundToInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
                 Spacer(Modifier.height(10.dp))
@@ -395,7 +424,12 @@ private fun LibraryItemCard(
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = if (isActive) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLowest,
+        color = if (isActive) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        ),
         tonalElevation = if (isActive) 2.dp else 0.dp,
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick),
     ) {

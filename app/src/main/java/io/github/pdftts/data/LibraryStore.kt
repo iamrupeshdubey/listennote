@@ -94,20 +94,24 @@ class LibraryStore(context: Context) {
         }.getOrNull()
     }
 
-    fun updateProgress(key: String, segmentIndex: Int) = synchronized(lock) {
-        val current = loadAll().toMutableList()
-        val idx = current.indexOfFirst { it.key == key }
-        if (idx < 0) return
-        current[idx] = current[idx].copy(lastSegmentIndex = segmentIndex, lastOpenedAtMs = System.currentTimeMillis())
-        saveAll(current.sortedByDescending { it.lastOpenedAtMs })
+    fun updateProgress(key: String, segmentIndex: Int) {
+        synchronized(lock) {
+            val current = loadAll().toMutableList()
+            val idx = current.indexOfFirst { it.key == key }
+            if (idx < 0) return
+            current[idx] = current[idx].copy(lastSegmentIndex = segmentIndex, lastOpenedAtMs = System.currentTimeMillis())
+            saveAll(current.sortedByDescending { it.lastOpenedAtMs })
+        }
     }
 
-    fun updateMode(key: String, mode: RewriteMode) = synchronized(lock) {
-        val current = loadAll().toMutableList()
-        val idx = current.indexOfFirst { it.key == key }
-        if (idx < 0) return
-        current[idx] = current[idx].copy(lastMode = mode)
-        saveAll(current)
+    fun updateMode(key: String, mode: RewriteMode) {
+        synchronized(lock) {
+            val current = loadAll().toMutableList()
+            val idx = current.indexOfFirst { it.key == key }
+            if (idx < 0) return
+            current[idx] = current[idx].copy(lastMode = mode)
+            saveAll(current)
+        }
     }
 
     fun toggleBookmark(key: String, segmentIndex: Int, snippet: String, page: Int): List<MomentBookmark> = synchronized(lock) {
