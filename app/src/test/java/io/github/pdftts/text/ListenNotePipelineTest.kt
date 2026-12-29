@@ -822,4 +822,13 @@ class ListenNotePipelineTest {
         assertEquals(4, parsed.paragraphs.size)
         assertFalse(parsed.paragraphs.any { it.contains("Doc 1") || it.contains("Doc 4") })
     }
+
+    @Test
+    fun `json-ld splitter cuts off glued References and numbered Link stubs cleanly`() {
+        val body = "India's manufacturing cycle is diversifying into technology-intensive sectors across multiple states. " +
+            "Held on 1st December 2026 in New Delhi, the second edition featured policymakers decoding growth.Click here to view the report.References1. Link 12. Link 23. Link 34. Link 45. Link 56. Link 67. Link 78. Link 89. Link 9"
+        val paragraphs = ArticleExtractor.splitJsonLdBody(body)
+        assertTrue(paragraphs.any { it.contains("technology-intensive sectors") })
+        assertFalse(paragraphs.any { it.contains("Click here") || it.contains("References") || it.contains("Link 1") || it.contains("Link 9") })
+    }
 }

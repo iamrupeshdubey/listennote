@@ -279,15 +279,17 @@ object ArticleExtractor {
             } ?: return emptyList()
         if (bestDiv.ownText().length < 200) return emptyList()
         val seen = HashSet<String>()
-        return bestDiv.html()
-            .split(brSplitRegex)
-            .map { chunk -> Jsoup.parseBodyFragment(chunk).text().replace(multiSpaceRegex, " ").trim() }
-            .filter { text ->
-                text.length >= 40 &&
-                    !isNewsBoilerplate(text) &&
-                    !isEndOfArticleMarker(text) &&
-                    seen.add(text)
+        val out = mutableListOf<String>()
+        for (chunk in bestDiv.html().split(brSplitRegex)) {
+            val frag = Jsoup.parseBodyFragment(chunk)
+            if (isLinkHeavy(frag.body()) || isLinkDenseCluster(frag.body())) continue
+            val text = frag.text().replace(multiSpaceRegex, " ").trim()
+            if (out.size >= 2 && isEndOfArticleMarker(text)) break
+            if (text.length >= 40 && !isNewsBoilerplate(text) && seen.add(text)) {
+                out += text
             }
+        }
+        return out
     }
 
     /** Parses pasted text, documentation, or Markdown into clean spoken paragraphs. */
@@ -484,10 +486,13 @@ object ArticleExtractor {
         return current
     }
 
+    private val gluedReferenceTailRegex = Regex("""(?:\.|\s)\s*(?:References|Sources|Bibliography)\s*\d*\.(?:\s*(?:Link\s+\d+|\[?\d+]|https?://))?.*$""")
+
     internal fun splitJsonLdBody(body: String): List<String> {
         val normalizedBody = unescapeHtmlEntities(body)
             .replace("\r\n", "\n")
             .replace(embeddedTweetRegex, "\n")
+            .replace(gluedReferenceTailRegex, ".")
             // Split glued JSON-LD paragraphs (e.g. "drones.In a statement", "28.VIDEO", "2026Fog").
             .replace(gluedJsonLdSentenceRegex, "$1\n$2")
             .replace(gluedYearCapitalRegex, "$1\n$2")
@@ -544,7 +549,7 @@ object ArticleExtractor {
     // Strictly end-of-story headings and newsletter sign-offs — never promo lines that might appear mid-article.
     private val endOfArticlePatterns = listOf(
         Regex(
-            """^(?:related\s+(?:topics|stories|articles|news)|more\s+from\b.{0,40}|next\s+read|read\s+next|what\s+to\s+read\s+next|also\s+read|top\s+(?:stories|news|picks)|latest\s+news|trending(?:\s+news|\s+now)?|more\s+(?:news|stories)|most\s+read|popular\s+stories|must\s+read|don['’]t\s+miss|in\s+case\s+you\s+missed(?:\s+it)?|editor['’]?s['’]?\s+picks|explore\s+more|discover\s+more|comments|references\s*\d*\.?|sources\s*\d*\.?|bibliography|recommended\s+for\s+you|you\s+may\s+also\s+like|catch\s+all\s+the\s+.*news)\s*[:|—-]?$""",
+            """^(?:related\s+(?:topics|stories|articles|news)|more\s+from\b.{0,40}|next\s+read|read\s+next|what\s+to\s+read\s+next|also\s+read|top\s+(?:stories|news|picks)|latest\s+news|trending(?:\s+news|\s+now)?|more\s+(?:news|stories)|most\s+read|popular\s+stories|must\s+read|don['’]t\s+miss|in\s+case\s+you\s+missed(?:\s+it)?|editor['’]?s['’]?\s+picks|explore\s+more|discover\s+more|comments|references(?:\s*\d*\.?\s*(?:link\s+\d|\d+\.|\[|$).*)?|sources\s*\d*\.?|bibliography|recommended\s+for\s+you|you\s+may\s+also\s+like|catch\s+all\s+the\s+.*news)\s*[:|—-]?$""",
             RegexOption.IGNORE_CASE,
         ),
         Regex(
