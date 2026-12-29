@@ -1,28 +1,28 @@
 # ListenNote — Roadmap & Upcoming Features
 
-Notes captured after testing on the Android emulator and OnePlus 15 (16 GB RAM). Nothing here is started yet—we'll review and prioritize together.
+Notes captured after testing on the Android emulator, OnePlus 15 (16 GB RAM), and Moto G8 Plus (4 GB RAM). Items marked `[x]` are already shipped on `autoresearch/baseline`.
 
 ---
 
 ## 1. Speed & Efficiency
-- [ ] **GPU / OpenCL Backend for LiteRT-LM (with CPU fallback)**
-  - Cuts `Gemma 4 E2B` / `Qwen 3 1.7B` polishing & `Briefing` time ~3–5× on flagship Snapdragon phones like the OnePlus 15.
-- [ ] **Pre-Render Commute Queue to Offline Audio Files**
-  - While charging on Wi-Fi, pre-synthesize saved articles/PDFs to `.opus` / `.m4a` on disk so seeking anywhere in a 40-min paper is instant with minimal battery drain.
-- [ ] **True Chunk-by-Chunk LLM → TTS Streaming**
-  - Start speaking Chunk 1 immediately while the LLM polishes Chunk 2 in the background (instead of waiting for all chunks to finish first).
-- [ ] **Persistent Disk Cache for Kokoro Audio Chunks**
-  - Extend the current 24 MB in-memory `TtsAudioCache` to a bounded disk cache (e.g., 250 MB) so seeking stays instant even after closing the app.
+- [x] **GPU / OpenCL Backend for LiteRT-LM (with CPU-first for compact `< 600 MB` models)**
+  - Uses GPU/OpenCL on larger models and CPU-first on compact models (`Qwen 3 0.6B INT4`) to avoid GPU timeouts and battery heat on budget phones.
+- [x] **Pre-Render Commute Queue While Charging (Offline `JobScheduler`)**
+  - Pre-synthesizes up to 5 recent saved items into the lossless disk cache strictly while plugged in with zero idle battery drain and no Wi-Fi required.
+- [x] **True Chunk-by-Chunk LLM → TTS Streaming**
+  - Smart mode streams completed chunks straight into the player while the remaining chunks polish in the background.
+- [x] **Persistent Disk Cache & Cache-First Lazy Playback**
+  - Bounded 250 MB lossless 16-bit PCM disk cache with instant cold-Play (`195 ms` post-tap on Moto G8 Plus), lazy engine loading, 2-minute paused auto-release, and GPU draw-only `MiniWaveform`.
 
 ## 2. Models & AI Flexibility
-- [ ] **Side-by-Side Qwen vs. Gemma Options per RAM Tier**
-  - Right now users can already download/use any of the 4 listed models manually, *plus* import any `.litertlm`. Adding **`Qwen 3.5 2B` (2.0 GB)** next to **`Gemma 4 E2B IT` (2.3 GB)** and **`Qwen 3 4B` / `Gemma 4 E4B IT`** for 12–16 GB phones gives direct family choice inside every tier.
+- [x] **Side-by-Side Qwen vs. Gemma Options per RAM Tier**
+  - Catalog now includes `Qwen 3 0.6B`, `Qwen 3.5 0.8B`, `Qwen 3 1.7B`, `Qwen 3.5 2B`, `Qwen 3.5 4B`, and `Gemma 4 E2B IT`, plus `.litertlm` import.
 - [ ] **Custom System Prompt / Narrator Style Picker**
   - Let students pick presets: *Clean News*, *Deep Study Paper*, *5-Min Commute Briefing*, *ELI5 / Simple English*, or edit their own prompt guidelines.
 - [ ] **Optional Hinglish / Multi-Language Explanation Mode**
   - Only if desired later: summarize English PDFs/papers into simple Hindi/regional language paired with Kokoro multilingual (`hi`) or Piper `hi_IN` voices.
 - [ ] **Safe Background Verification for Downloaded Weights**
-  - Add SHA-256 / size integrity verification and an automatic storage usage indicator inside **Voices & AI** (with a 1-tap *Clear Audio Cache* button).
+  - Add SHA-256 / size integrity verification. *(Storage readout and 1-tap Clear Audio Cache button are already shipped in **Voices & AI**.)*
 
 ## 3. Extraction Quality (Web & PDF)
 - [ ] **In-App WebView Fallback for Bot-Blocked Sites**
@@ -41,7 +41,7 @@ Notes captured after testing on the Android emulator and OnePlus 15 (16 GB RAM).
 - [ ] **Export Study Notes & Audio**
   - Export your **Briefing** summary + saved **Bookmarks** as Markdown/text (or share the rendered audio file).
 - [ ] **Rich Library Organization**
-  - Folders/tags (*Exam Prep*, *News*, *Papers*), search bar, estimated daily listening streak, and swipe actions.
+  - Folders/tags (*Exam Prep*, *News*, *Papers*), estimated daily listening streak, and swipe actions. *(Search bar is already shipped when 3+ items are saved.)*
 - [ ] **In-App Update Reminder & Keep-Data Notice**
   - Remind users to install APKs *on top* (never uninstall first) so downloaded 2+ GB models and Kokoro packs are never wiped.
 - [ ] **Real Keystore Signing Config**

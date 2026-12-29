@@ -47,21 +47,81 @@ object SpeechNormalizer {
         """\bp\.(?=\s*\d)""" to "page",
     ).map { (pattern, replacement) -> Regex(pattern) to replacement }
 
+    private const val BULLET_CHARS = "•▪●◦‣∙■□➢►"
+    private val abbrevSuffixes = hashSetOf(
+        "Dr", "Mr", "Mrs", "Ms", "Prof", "St", "g", "e", "etc", "al", "vs", "cf",
+        "approx", "Figs", "Fig", "Eqs", "Eq", "No", "Vol", "Ch", "Sec", "pp", "p",
+    )
+
+    private fun hasAbbreviationDot(text: String): Boolean {
+        var idx = text.indexOf('.')
+        while (idx >= 0) {
+            if (idx > 0 && text[idx - 1].isLetter()) {
+                var start = idx - 1
+                while (start > 0 && text[start - 1].isLetter() && idx - start < 7) start--
+                if (idx - start <= 6 && text.substring(start, idx) in abbrevSuffixes) return true
+            }
+            idx = text.indexOf('.', idx + 1)
+        }
+        return false
+    }
+
+    private fun hasExtraWhitespace(text: String): Boolean {
+        if (text.isEmpty()) return false
+        if (text.first().isWhitespace() || text.last().isWhitespace()) return true
+        var prevSpace = false
+        for (c in text) {
+            if (c == '\n' || c == '\r' || c == '\t') return true
+            val isSp = c.isWhitespace()
+            if (isSp && prevSpace) return true
+            prevSpace = isSp
+        }
+        return false
+    }
+
+    private fun hasSpaceBeforePunct(text: String): Boolean {
+        for (i in 1 until text.length) {
+            val c = text[i]
+            if ((c == ',' || c == '.' || c == ';' || c == ':' || c == '!' || c == '?') && text[i - 1].isWhitespace()) {
+                return true
+            }
+        }
+        return false
+    }
+
     /**
      * @return the text to synthesize, or an empty string when there is nothing
      *   speakable (e.g. a segment that is only punctuation or a figure number).
      */
     fun normalize(text: String): String {
         var t = text
-        t = url.replace(t, " link ")
-        t = email.replace(t) { m -> m.value.replace("@", " at ").replace(".", " dot ") }
-        t = citation.replace(t, "")
-        for ((regex, replacement) in abbreviations) t = regex.replace(t, replacement)
-        t = t.replace("&", " and ")
-        t = bullets.replace(t, " ")
-        t = dashBetweenWords.replace(t, ", ")
-        t = spaces.replace(t, " ").trim()
-        t = spaceBeforePunctuation.replace(t, "$1")
+        if (t.contains("://") || t.contains("www.", ignoreCase = true)) {
+            t = url.replace(t, " link ")
+        }
+        if ('@' in t) {
+            t = email.replace(t) { m -> m.value.replace("@", " at ").replace(".", " dot ") }
+        }
+        if ('[' in t) {
+            t = citation.replace(t, "")
+        }
+        if ('.' in t && hasAbbreviationDot(t)) {
+            for ((regex, replacement) in abbreviations) t = regex.replace(t, replacement)
+        }
+        if ('&' in t) {
+            t = t.replace("&", " and ")
+        }
+        if (t.any { it in BULLET_CHARS }) {
+            t = bullets.replace(t, " ")
+        }
+        if ('–' in t || '—' in t) {
+            t = dashBetweenWords.replace(t, ", ")
+        }
+        if (hasExtraWhitespace(t)) {
+            t = spaces.replace(t, " ").trim()
+        }
+        if (hasSpaceBeforePunct(t)) {
+            t = spaceBeforePunctuation.replace(t, "$1")
+        }
         if (t.none(Char::isLetterOrDigit)) return ""
         // A terminal punctuation mark gives the model a natural falling intonation
         // (headings and list items usually have none).

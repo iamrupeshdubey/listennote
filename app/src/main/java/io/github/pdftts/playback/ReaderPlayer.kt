@@ -509,8 +509,9 @@ class ReaderPlayer(
                         }
                         val snapshot = segments
                         val headSeg = snapshot.getOrNull(nextListIndex)
-                        val headCached = headSeg != null && docKey != null && SpeechNormalizer.normalize(headSeg.text)
-                            .let { it.isNotEmpty() && audioCache.hasCached(docKey, headSeg.index, it, voiceRef, speed) }
+                        val headNorm = if (headSeg != null) SpeechNormalizer.normalize(headSeg.text) else null
+                        val headCached = headSeg != null && docKey != null && !headNorm.isNullOrEmpty() &&
+                            audioCache.hasCached(docKey, headSeg.index, headNorm, voiceRef, speed)
                         val steadyState = producedBatches >= 2 && pack.engine == EngineType.KOKORO
                         val batch = TtsBatcher.nextBatch(
                             snapshot,
@@ -584,7 +585,11 @@ class ReaderPlayer(
                                 ),
                             )
                             // Cache the full combined seek sentence so revisiting it hits disk at ~0% CPU.
-                            val fullNorm = SpeechNormalizer.normalize(batch.joinedText)
+                            val fullNorm = if (batch.segmentCharLengths.size == 1) {
+                                headNorm
+                            } else {
+                                SpeechNormalizer.normalize(batch.joinedText)
+                            }
                             val combined = if (headPcm.isNotEmpty() && tailPcm.isNotEmpty()) {
                                 FloatArray(headPcm.size + tailPcm.size).also {
                                     headPcm.copyInto(it, 0)
@@ -616,6 +621,7 @@ class ReaderPlayer(
                             batch,
                             voiceRef,
                             speed,
+                            preNormalized = if (batch.segmentCharLengths.size == 1) headNorm else null,
                         )
                         if (batchRtf != null && batchRtf.isFinite() && batchRtf > 0f) {
                             val updatedRtf = smoothedRtf?.let { it * 0.6f + batchRtf * 0.4f } ?: batchRtf
@@ -743,8 +749,9 @@ class ReaderPlayer(
         batch: SegmentBatch,
         voiceRef: VoiceRef,
         speed: Float,
+        preNormalized: String? = null,
     ): SynthBatchResult {
-        val normalized = SpeechNormalizer.normalize(batch.joinedText)
+        val normalized = preNormalized ?: SpeechNormalizer.normalize(batch.joinedText)
         if (normalized.isEmpty()) return SynthBatchResult(FloatArray(0), null, fromCache = true)
         audioCache.get(docKey, batch.startIndex, normalized, voiceRef, speed)?.let {
             return SynthBatchResult(it, null, fromCache = true)

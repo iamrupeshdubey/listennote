@@ -627,6 +627,25 @@ class ListenNotePipelineTest {
     }
 
     @Test
+    fun `tts disk cache streaming decode preserves samples across buffer boundaries`() {
+        val dir = kotlin.io.path.createTempDirectory("pdftts_stream_decode_test").toFile()
+        try {
+            val cache = io.github.pdftts.playback.TtsAudioCache(diskDir = dir)
+            val voice = io.github.pdftts.tts.VoiceRef("kokoro-int8-multi-lang-v1_0", 0)
+            // > 2x the 4096-sample decode buffer to exercise multi-chunk boundary reads.
+            val samples = FloatArray(10_503) { i -> kotlin.math.sin(i * 0.03f) }
+            cache.put("doc-stream", 0, "Long waveform.", voice, 1.0f, samples)
+            val decoded = cache.get("doc-stream", 0, "Long waveform.", voice, 1.0f)!!
+            assertEquals(samples.size, decoded.size)
+            for (i in listOf(0, 4095, 4096, 8191, 8192, samples.lastIndex)) {
+                assertTrue("Sample $i mismatch: ${samples[i]} vs ${decoded[i]}", kotlin.math.abs(samples[i] - decoded[i]) < 0.001f)
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `resolveSampleRate prefers in-memory then persisted then engine default`() {
         assertEquals(
             24_000,

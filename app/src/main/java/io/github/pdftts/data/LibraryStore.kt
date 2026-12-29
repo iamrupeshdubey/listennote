@@ -98,7 +98,7 @@ class LibraryStore(context: Context) {
         synchronized(lock) {
             val current = loadAll().toMutableList()
             val idx = current.indexOfFirst { it.key == key }
-            if (idx < 0) return
+            if (idx < 0 || current[idx].lastSegmentIndex == segmentIndex) return
             current[idx] = current[idx].copy(lastSegmentIndex = segmentIndex, lastOpenedAtMs = System.currentTimeMillis())
             saveAll(current.sortedByDescending { it.lastOpenedAtMs })
         }

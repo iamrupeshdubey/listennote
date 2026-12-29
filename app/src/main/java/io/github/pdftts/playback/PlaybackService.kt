@@ -48,6 +48,7 @@ class PlaybackService : Service() {
     private lateinit var documents: DocumentRepository
     private lateinit var session: MediaSession
     private lateinit var wakeLock: PowerManager.WakeLock
+    private lateinit var notificationManager: NotificationManager
     private var isForeground = false
     private var idleStopJob: Job? = null
 
@@ -63,7 +64,8 @@ class PlaybackService : Service() {
         player = container.player
         documents = container.documents
 
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
+        notificationManager = getSystemService(NotificationManager::class.java)
+        notificationManager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW)
                 .apply { setShowBadge(false) },
         )
@@ -154,7 +156,7 @@ class PlaybackService : Service() {
             )
             isForeground = true
         } else {
-            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
+            notificationManager.notify(NOTIFICATION_ID, notification)
         }
     }
 

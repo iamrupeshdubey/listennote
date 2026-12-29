@@ -35,4 +35,16 @@ class SpeechNormalizerTest {
     fun `ampersand and bullets`() {
         assertEquals("Salt and pepper.", SpeechNormalizer.normalize("• Salt & pepper"))
     }
+
+    @Test
+    fun `handles emails dashes trailing abbreviations and plain prose`() {
+        assertEquals(
+            "Contact team at example dot com, fast, apples, oranges, et cetera.",
+            SpeechNormalizer.normalize("Contact team@example.com — fast , apples, oranges, etc."),
+        )
+        assertEquals(
+            "The market rose steadily after the central bank kept rates unchanged.",
+            SpeechNormalizer.normalize("The market rose steadily after the central bank kept rates unchanged."),
+        )
+    }
 }

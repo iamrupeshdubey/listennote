@@ -45,10 +45,8 @@ class TtsAudioCache(
         val file = File(dir, "$key.pcm16")
         if (!file.isFile) return null
         return runCatching {
-            val bytes = file.readBytes()
-            if (bytes.isEmpty() || bytes.size % 2 != 0) return null
+            val samples = readPcm16FileToFloat(file) ?: return null
             file.setLastModified(System.currentTimeMillis())
-            val samples = pcm16ToFloat(bytes)
             if (samples.size * 4 <= MAX_ENTRY_BYTES) cache.put(key, samples)
             samples
         }.getOrNull()
@@ -133,6 +131,40 @@ class TtsAudioCache(
         const val DEFAULT_MAX_BYTES = 24 * 1024 * 1024
         const val DEFAULT_MAX_DISK_BYTES = 250L * 1024L * 1024L
         private const val MAX_ENTRY_BYTES = 4 * 1024 * 1024
+        private const val DECODE_BUFFER_BYTES = 8 * 1024 // 4,096 samples (must remain even)
+
+        /** Streams little-endian 16-bit PCM directly into a FloatArray without allocating a full-file ByteArray. */
+        internal fun readPcm16FileToFloat(file: File): FloatArray? {
+            val len = file.length()
+            if (len <= 0L || len % 2L != 0L || len > Int.MAX_VALUE) return null
+            val sampleCount = (len / 2L).toInt()
+            val out = FloatArray(sampleCount)
+            val buf = ByteArray(DECODE_BUFFER_BYTES)
+            var outPos = 0
+            file.inputStream().use { input ->
+                while (outPos < sampleCount) {
+                    val want = minOf(buf.size, (sampleCount - outPos) * 2)
+                    val read = input.read(buf, 0, want)
+                    if (read <= 0) break
+                    var usable = read
+                    if (usable % 2 != 0) {
+                        val extra = input.read()
+                        if (extra < 0) return null
+                        buf[usable] = extra.toByte()
+                        usable++
+                    }
+                    var i = 0
+                    while (i < usable && outPos < sampleCount) {
+                        val lo = buf[i].toInt() and 0xFF
+                        val hi = buf[i + 1].toInt()
+                        val pcm = ((hi shl 8) or lo).toShort()
+                        out[outPos++] = pcm.toFloat() / Short.MAX_VALUE
+                        i += 2
+                    }
+                }
+            }
+            return if (outPos == sampleCount) out else null
+        }
 
         internal fun floatToPcm16(samples: FloatArray): ByteArray {
             val buf = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
