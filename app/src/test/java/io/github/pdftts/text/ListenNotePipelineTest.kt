@@ -601,4 +601,64 @@ class ListenNotePipelineTest {
         val droppedOpener = "Second sentence follows cleanly. Third sentence wraps up the point."
         assertEquals(original, io.github.pdftts.ai.NarratorGuidelines.acceptPolishedChunk(original, droppedOpener))
     }
+
+    @Test
+    fun `tts disk cache hasCached tracks entries across clearMemory and clearAll`() {
+        val dir = kotlin.io.path.createTempDirectory("pdftts_cache_test").toFile()
+        try {
+            val cache = io.github.pdftts.playback.TtsAudioCache(diskDir = dir)
+            val voice = io.github.pdftts.tts.VoiceRef("kokoro-int8-multi-lang-v1_0", 0)
+            val samples = floatArrayOf(0.1f, -0.2f, 0.3f, -0.4f)
+            assertFalse(cache.hasCached("doc-1", 0, "Hello world.", voice, 1.0f))
+
+            cache.put("doc-1", 0, "Hello world.", voice, 1.0f, samples)
+            assertTrue(cache.hasCached("doc-1", 0, "Hello world.", voice, 1.0f))
+            assertTrue(cache.diskUsageBytes() > 0L)
+
+            cache.clearMemory()
+            assertTrue(cache.hasCached("doc-1", 0, "Hello world.", voice, 1.0f))
+
+            cache.clearAll()
+            assertFalse(cache.hasCached("doc-1", 0, "Hello world.", voice, 1.0f))
+            assertEquals(0L, cache.diskUsageBytes())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `resolveSampleRate prefers in-memory then persisted then engine default`() {
+        assertEquals(
+            24_000,
+            io.github.pdftts.playback.ReaderPlayer.resolveSampleRate(
+                inMemoryRate = 24_000,
+                persistedRate = 16_000,
+                engineType = io.github.pdftts.tts.EngineType.PIPER_VITS,
+            ),
+        )
+        assertEquals(
+            16_000,
+            io.github.pdftts.playback.ReaderPlayer.resolveSampleRate(
+                inMemoryRate = 0,
+                persistedRate = 16_000,
+                engineType = io.github.pdftts.tts.EngineType.PIPER_VITS,
+            ),
+        )
+        assertEquals(
+            24_000,
+            io.github.pdftts.playback.ReaderPlayer.resolveSampleRate(
+                inMemoryRate = 0,
+                persistedRate = null,
+                engineType = io.github.pdftts.tts.EngineType.KOKORO,
+            ),
+        )
+        assertEquals(
+            22_050,
+            io.github.pdftts.playback.ReaderPlayer.resolveSampleRate(
+                inMemoryRate = 0,
+                persistedRate = null,
+                engineType = io.github.pdftts.tts.EngineType.PIPER_VITS,
+            ),
+        )
+    }
 }

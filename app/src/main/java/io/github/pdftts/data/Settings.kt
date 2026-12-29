@@ -51,6 +51,14 @@ class Settings(context: Context) {
             putInt("tts_threads_ver_$engineName", version)
         }
 
+    /** Persisted sample rate for a voice pack so cached PCM plays without loading the native engine. */
+    fun ttsSampleRate(packId: String): Int? =
+        prefs.getInt("tts_sr_$packId", -1).takeIf { it > 0 }
+
+    fun saveTtsSampleRate(packId: String, sampleRate: Int) {
+        if (sampleRate > 0) prefs.edit { putInt("tts_sr_$packId", sampleRate) }
+    }
+
     /** Offline Kokoro/Piper pre-rendering when plugged in (zero battery drain, no Wi-Fi needed). */
     var preRenderWhileCharging: Boolean
         get() = prefs.getBoolean(KEY_PRE_RENDER_CHARGING, true)
