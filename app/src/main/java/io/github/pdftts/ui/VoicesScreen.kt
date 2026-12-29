@@ -25,6 +25,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -61,6 +62,7 @@ fun VoicesScreen(viewModel: MainViewModel) {
     val packStates by viewModel.packStates.collectAsStateWithLifecycle()
     val llmStates by viewModel.llmStates.collectAsStateWithLifecycle()
     val activeLlmId by viewModel.activeLlmId.collectAsStateWithLifecycle()
+    val preRenderWhileCharging by viewModel.preRenderWhileCharging.collectAsStateWithLifecycle()
     val player by viewModel.playerState.collectAsStateWithLifecycle()
     val previewingVoice by viewModel.previewingVoice.collectAsStateWithLifecycle()
     val memory = viewModel.deviceMemory
@@ -87,6 +89,36 @@ fun VoicesScreen(viewModel: MainViewModel) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
             )
+        }
+
+        item {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            "Pre-render while charging",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "Caches recent saved articles offline only when plugged in — zero battery drain, no Wi-Fi needed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = preRenderWhileCharging,
+                        onCheckedChange = viewModel::setPreRenderWhileCharging,
+                    )
+                }
+            }
         }
 
         // On-Device AI Brain Card (RAM-tiered downloadable LiteRT-LM models)

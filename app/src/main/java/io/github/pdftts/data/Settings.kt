@@ -51,6 +51,11 @@ class Settings(context: Context) {
             putInt("tts_threads_ver_$engineName", version)
         }
 
+    /** Offline Kokoro/Piper pre-rendering when plugged in (zero battery drain, no Wi-Fi needed). */
+    var preRenderWhileCharging: Boolean
+        get() = prefs.getBoolean(KEY_PRE_RENDER_CHARGING, true)
+        set(value) = prefs.edit { putBoolean(KEY_PRE_RENDER_CHARGING, value) }
+
     private fun positionKey(documentKey: String) = "pos_" + documentKey.hashCode().toUInt().toString(16)
 
     private companion object {
@@ -59,5 +64,6 @@ class Settings(context: Context) {
         const val KEY_SPEED = "speed"
         const val KEY_LAST_URI = "last_uri"
         const val KEY_LAST_TITLE = "last_title"
+        const val KEY_PRE_RENDER_CHARGING = "pre_render_while_charging"
     }
 }

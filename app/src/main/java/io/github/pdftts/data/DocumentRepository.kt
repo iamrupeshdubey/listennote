@@ -62,6 +62,7 @@ class DocumentRepository(
     private val library: LibraryStore,
     private val rewriter: SpeechRewriter = DeterministicSpeechRewriter(),
     private val scope: CoroutineScope, // main-thread scope
+    private val onQueueUpdated: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow<DocumentState>(DocumentState.None)
     val state: StateFlow<DocumentState> = _state.asStateFlow()
@@ -269,6 +270,7 @@ class DocumentRepository(
                 )
                 library.updateMode(doc.key, mode)
                 refreshLibrary()
+                onQueueUpdated()
                 if (streamedAny.get()) {
                     player.updateStreamingSegments(doc.key, rewritten, isFinal = true)
                 } else {
@@ -388,6 +390,7 @@ class DocumentRepository(
         )
         library.upsert(item, paragraphsByPage = if (saveCache) pages else null)
         refreshLibrary()
+        onQueueUpdated()
 
         val doc = LoadedDocument(
             key = key,

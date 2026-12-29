@@ -9,6 +9,7 @@ import io.github.pdftts.PdfTtsApplication
 import io.github.pdftts.ai.LlmModelState
 import io.github.pdftts.data.DocumentState
 import io.github.pdftts.data.LibraryItem
+import io.github.pdftts.playback.AudioPreRenderJobService
 import io.github.pdftts.playback.PlaybackService
 import io.github.pdftts.playback.PlayerState
 import io.github.pdftts.text.DeviceMemoryInfo
@@ -47,6 +48,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _activeLlmId = MutableStateFlow(settings.activeLlmId?.takeIf { llmModels.isInstalled(it) })
     val activeLlmId: StateFlow<String?> = _activeLlmId.asStateFlow()
+
+    private val _preRenderWhileCharging = MutableStateFlow(settings.preRenderWhileCharging)
+    val preRenderWhileCharging: StateFlow<Boolean> = _preRenderWhileCharging.asStateFlow()
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages
@@ -114,6 +118,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setSpeed(speed: Float) = player.setSpeed(speed)
     fun setVoice(voice: VoiceRef) = player.setVoice(voice)
     fun previewVoice(voice: VoiceRef) = player.previewVoice(voice)
+
+    fun setPreRenderWhileCharging(enabled: Boolean) {
+        settings.preRenderWhileCharging = enabled
+        _preRenderWhileCharging.value = enabled
+        AudioPreRenderJobService.schedule(getApplication(), enabled)
+        _messages.tryEmit(
+            if (enabled) "Will pre-render saved articles while charging (offline)"
+            else "Background charging pre-render turned off",
+        )
+    }
 
     // --- On-Device LLMs ----------------------------------------------------
 

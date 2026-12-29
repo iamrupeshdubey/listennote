@@ -306,6 +306,62 @@ class ReaderPlayer(
         }
     }
 
+    /**
+     * Pre-renders individual sentences of [segs] into the persistent disk PCM cache
+     * while the phone is charging. Reuses the single [synthDispatcher] and engine so
+     * RAM never spikes, and stops immediately if playback starts, the charger is
+     * unplugged ([shouldStop]), or the device reports severe thermal pressure.
+     */
+    suspend fun preRenderSegments(
+        docKey: String,
+        segs: List<Segment>,
+        shouldStop: () -> Boolean,
+    ): Int {
+        val voice = settings.voice ?: return 0
+        val pack = VoiceCatalog.pack(voice.packId) ?: return 0
+        if (!voices.isInstalled(pack.id) || segs.isEmpty()) return 0
+        val speed = settings.speed
+        var rendered = 0
+        for (seg in segs) {
+            if (shouldStop() || _state.value.isActive) break
+            val thermal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                runCatching { powerManager?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE }
+                    .getOrDefault(PowerManager.THERMAL_STATUS_NONE)
+            } else {
+                PowerManager.THERMAL_STATUS_NONE
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && thermal >= PowerManager.THERMAL_STATUS_SEVERE) {
+                Log.i(TAG, "Pre-render paused due to severe thermal status")
+                break
+            }
+            val normalized = SpeechNormalizer.normalize(seg.text)
+            if (normalized.isEmpty() || audioCache.hasCached(docKey, seg.index, normalized, voice, speed)) {
+                continue
+            }
+            val ok = withContext(synthDispatcher) {
+                if (shouldStop() || _state.value.isActive) return@withContext false
+                runCatching {
+                    val eng = obtainEngine(pack)
+                    val samples = eng.synthesize(normalized, voice.speakerId, speed)
+                    if (samples.isNotEmpty()) {
+                        audioCache.put(docKey, seg.index, normalized, voice, speed, samples)
+                        true
+                    } else {
+                        false
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "Pre-render skipped segment ${seg.index} of $docKey", err)
+                }.getOrDefault(false)
+            }
+            if (ok) {
+                rendered++
+                val breatherMs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && thermal >= PowerManager.THERMAL_STATUS_MODERATE) 450L else 200L
+                delay(breatherMs)
+            }
+        }
+        return rendered
+    }
+
     // ---------------------------------------------------------------------
 
     private fun resume() {
@@ -452,11 +508,15 @@ class ReaderPlayer(
                             paused.first { !it }
                         }
                         val snapshot = segments
+                        val headSeg = snapshot.getOrNull(nextListIndex)
+                        val headCached = headSeg != null && docKey != null && SpeechNormalizer.normalize(headSeg.text)
+                            .let { it.isNotEmpty() && audioCache.hasCached(docKey, headSeg.index, it, voiceRef, speed) }
                         val steadyState = producedBatches >= 2 && pack.engine == EngineType.KOKORO
                         val batch = TtsBatcher.nextBatch(
                             snapshot,
                             nextListIndex,
-                            enableBatching = useBatching && !firstAfterSeek,
+                            // Prefer zero-CPU single-sentence cache hits (e.g. from charging pre-render) over re-synthesizing a merged batch.
+                            enableBatching = useBatching && !firstAfterSeek && !headCached,
                             maxChars = if (steadyState) TtsBatcher.KOKORO_STEADY_MAX_CHARS else TtsBatcher.KOKORO_MAX_CHARS,
                             maxSegments = if (steadyState) TtsBatcher.KOKORO_STEADY_MAX_SEGMENTS else TtsBatcher.KOKORO_MAX_SEGMENTS,
                         )

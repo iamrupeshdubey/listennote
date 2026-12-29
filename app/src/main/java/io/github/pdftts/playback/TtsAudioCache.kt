@@ -27,6 +27,15 @@ class TtsAudioCache(
         diskDir?.mkdirs()
     }
 
+    /** Fast existence check (no disk read or float decode) for background pre-rendering. */
+    fun hasCached(documentKey: String?, index: Int, text: String, voice: VoiceRef, speed: Float): Boolean {
+        if (documentKey == null) return false
+        val key = cacheKey(documentKey, index, text, voice, speed)
+        if (cache.get(key) != null) return true
+        val dir = diskDir ?: return false
+        return File(dir, "$key.pcm16").isFile
+    }
+
     fun get(documentKey: String?, index: Int, text: String, voice: VoiceRef, speed: Float): FloatArray? {
         if (documentKey == null) return null
         val key = cacheKey(documentKey, index, text, voice, speed)

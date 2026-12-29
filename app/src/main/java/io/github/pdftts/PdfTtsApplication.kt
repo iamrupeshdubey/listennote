@@ -8,6 +8,7 @@ import io.github.pdftts.data.DocumentRepository
 import io.github.pdftts.data.LibraryStore
 import io.github.pdftts.data.Settings
 import io.github.pdftts.pdf.PdfTextExtractor
+import io.github.pdftts.playback.AudioPreRenderJobService
 import io.github.pdftts.playback.ReaderPlayer
 import io.github.pdftts.text.DeviceMemoryInfo
 import io.github.pdftts.text.LocalLlmCatalog
@@ -34,7 +35,15 @@ class AppContainer(app: Application) {
     )
     val voices = VoiceRepository(app, scope)
     val player = ReaderPlayer(app, voices, settings, scope)
-    val documents = DocumentRepository(PdfTextExtractor(app), player, settings, library, rewriter, scope)
+    val documents = DocumentRepository(
+        extractor = PdfTextExtractor(app),
+        player = player,
+        settings = settings,
+        library = library,
+        rewriter = rewriter,
+        scope = scope,
+        onQueueUpdated = { AudioPreRenderJobService.schedule(app, settings.preRenderWhileCharging) },
+    )
 }
 
 class PdfTtsApplication : Application() {
@@ -44,6 +53,7 @@ class PdfTtsApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        AudioPreRenderJobService.schedule(this, container.settings.preRenderWhileCharging)
     }
 
     @Suppress("DEPRECATION") // still delivered on all API levels; there's no replacement for "UI hidden"
