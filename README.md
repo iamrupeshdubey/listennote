@@ -6,7 +6,7 @@
 [![TTS: sherpa-onnx](https://img.shields.io/badge/TTS-sherpa--onnx-orange)](https://github.com/k2-fsa/sherpa-onnx)
 [![LLM: LiteRT-LM](https://img.shields.io/badge/LLM-LiteRT--LM-4285F4)](https://ai.google.dev/edge)
 
-**Offline-first Android audiobook reader for students and commuters.** Share any PDF, web article, or note into ListenNote, clean it up for listening with an optional on-device LLM (`LiteRT-LM`), and hear it in natural neural speech (`Kokoro-82M` and `Piper` via `sherpa-onnx`).
+**Offline-first Android audiobook reader for commuters.** Share any PDF, web article, or note into ListenNote, clean it up for listening with an optional on-device LLM (`LiteRT-LM`), and hear it in natural neural speech (`Kokoro-82M` and `Piper` via `sherpa-onnx`).
 
 No cloud AI APIs, no accounts, no ads, and no ongoing fees.
 
