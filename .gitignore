@@ -29,6 +29,7 @@ keystore.properties
 
 # Local agent/editor scratch & profiling dumps
 .superpowers/
+docs/superpowers/
 *.log
 *.hprof
 *.trace
