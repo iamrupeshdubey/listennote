@@ -1,241 +1,157 @@
-# PDF Reader Aloud
+# ListenNote
 
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Platform: Android 8.0+](https://img.shields.io/badge/Platform-Android%208.0%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
-[![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.4%20%2B%20Compose-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![TTS: sherpa-onnx](https://img.shields.io/badge/TTS-sherpa--onnx-orange)](https://github.com/k2-fsa/sherpa-onnx)
+[![LLM: LiteRT-LM](https://img.shields.io/badge/LLM-LiteRT--LM-4285F4)](https://ai.google.dev/edge)
 
-**Android app that reads local PDFs aloud with on-device neural voices: no cloud, no account, and no network after a one-time voice download.**
+**Offline-first Android audiobook reader for students and commuters.** Share any PDF, web article, or note into ListenNote, clean it up for listening with an optional on-device LLM (`LiteRT-LM`), and hear it in natural neural speech (`Kokoro-82M` and `Piper` via `sherpa-onnx`).
 
-Open a PDF and the app extracts its text, cleans it up for listening, and speaks it sentence by
-sentence with a Piper or Kokoro neural voice running on the phone's CPU through sherpa-onnx.
-English only. Built for personal use with free and open-source parts only.
+No cloud AI APIs, no accounts, no ads, and no ongoing fees.
 
-## Features
+---
 
-- Opens local PDFs from the file picker or from **Open with… / Share** in other apps
-- Repairs PDF text for listening: un-wraps lines, joins hyphenated words, drops page numbers and running headers/footers
-- Highlights the sentence being read; tap any sentence to jump to it
-- Play/pause, stop, previous/next sentence, seek slider, page, percentage and time left
-- Speed from 0.5× to 2.0× using the model's own duration control, so pitch stays natural
-- 8 voice packs with 18 English voices (US, British, Scottish), all labelled with their licence
-- Voices download in-app (resumable) or import from a `.tar.bz2` file for phones with no internet
-- Keeps reading with the screen off, with notification, lock-screen and headset controls
-- Pauses for phone calls and when headphones are unplugged
-- Resumes each PDF where you left off
-- Clear errors for scanned (image-only), password-protected and damaged PDFs
+## Key Benefits
 
-## How it works
+- **Natural, audiobook-quality speech** — Kokoro-82M (up to 28 US/UK voices in one pack) and lightweight Piper voices run entirely on-device with pitch-preserving speed control (`0.5×–2.0×`) and in-app voice previews.
+- **Made for eyes-free earbud listening** — turns numbered steps (`1. 2. 3.`), tables, math/LaTeX, Big-O, numeric ranges (`6-8 degrees`, `40-50 million tonnes`), and messy web layouts into clean spoken English.
+- **Ad-free web & PDF extraction** — strips cookie overlays, ads, navigation menus, footnotes, reference link clusters, and newsletter/social-bio plugs automatically.
+- **Works on budget and flagship phones** — matches optional local LLM models to your phone's RAM tier, keeps a 250 MB lossless 16-bit PCM audio cache, and can pre-render your queue offline strictly while charging.
+- **Background commute playback** — lock-screen & Bluetooth/headset controls, audio-focus pausing for calls/unplugging, bookmarks, chapter jump, and saved reading progress.
 
-```text
-PDF ──► PdfTextExtractor   PdfBox-Android, page by page, bounded memory, progress
-    ──► PdfTextCleaner     re-flow lines, de-hyphenate, remove headers/footers/page numbers
-    ──► SentenceSegmenter  abbreviation-aware split, long sentences capped at 300 chars
-    ──► ReaderPlayer
-          synth thread:  SpeechNormalizer ─► Phonemizer (espeak-ng) ─► SpeechEngine (sherpa-onnx) ─► PCM
-                         runs up to 3 sentences ahead of playback through a bounded channel
-          main thread:   PcmAudioOutput (AudioTrack) + position ticker ─► highlighted sentence
-    ──► PlaybackService    foreground media service, MediaSession, notification, wake lock
-```
+---
 
-| Choice | Why |
+## Three Listening Modes
+
+| Mode | What it does | When to use |
+|---|---|---|
+| **Full** | Complete ad-free article or PDF with instant startup (zero LLM wait) | News, textbooks, quick listens |
+| **Smart** | Streams an eyes-free audiobook rewrite from your local LLM while keeping all real facts and dates | Dense articles, PDFs, formulas, lists |
+| **Briefing** | Short spoken summary from your local LLM (or extractive fallback if no LLM is active) | 1-minute commute recaps |
+
+---
+
+## Performance & Runtime
+
+Measured on a **4 GB budget phone** (Snapdragon 665, Android 10, `arm64-v8a`, `Qwen 3 0.6B INT4` + `Kokoro v1.0`):
+
+| Task | Typical Time |
+|---|---:|
+| **Release APK size (ARM64)** | `25 MB` |
+| **Cold app launch** | `~0.5–0.6 s` |
+| **Play startup (cached / pre-rendered audio)** | **`~200 ms` after tap** |
+| **One-time Kokoro thread probe** | `~19 s` (runs once per device) |
+| **Briefing mode (news article, 0.6B CPU)** | `~30–38 s` |
+| **Smart mode first playable chunk (0.6B CPU)** | `~35 s` (streams while remaining chunks finish) |
+| **Active waveform animation** | `2.1%` janky frames (`~60 fps` GPU draw-only) |
+
+> Faster mid-range and flagship chipsets (8–16 GB RAM with `Gemma 4 E2B IT` or `Qwen 3 1.7B`) complete Smart/Briefing rewrites and uncached Kokoro synthesis significantly faster.
+
+---
+
+## RAM & Storage Usage
+
+| State | RAM / Storage |
 |---|---|
-| sherpa-onnx + Piper voices (default) | Apache-2.0 runtime with a prebuilt Android AAR. A medium voice is about 64 MB and ran about 12× faster than real time on 2 desktop cores |
-| Kokoro-82M (optional pack) | More natural, 11 voices in one 99 MB download, but about 15× slower than Piper: needs a fast phone |
-| piper-phonemize (espeak-ng) | sherpa-onnx 2.x no longer bundles espeak. Rule-based pronunciation reads every word; a fixed lexicon silently skips unknown names and jargon |
-| One sentence per TTS call | Exact highlighting, instant seeking, and speed or voice changes apply at the current sentence |
-| English-only espeak data | About 1 MB instead of 19 MB: other languages' dictionaries are filtered out of the APK at build time |
-| SHA-256-pinned native AARs | Gradle downloads sherpa-onnx and piper-phonemize from GitHub Releases and verifies them |
+| **Idle app / playing cached audio** | **`~73–76 MB` total PSS** (`~10–12 MB` native heap) — TTS model is not loaded |
+| **Active Kokoro synthesis (uncached)** | `~180–200 MB` native heap *(auto-released after **2 minutes** paused)* |
+| **Optional LLM burst (unloads before TTS)** | `~0.6 GB` (`Qwen 3 0.6B`) up to `~3.4 GB` (`Qwen 3.5 4B`) |
+| **Lossless offline audio cache** | Capped at **`250 MB`** (16-bit PCM, live usage & 1-tap **Clear** in **Voices & AI**) |
 
-Rejected: Android's built-in `TextToSpeech` (not guaranteed neural or offline) and large models such
-as XTTS or Bark (too slow on a phone).
+---
 
-## Project layout
+## Privacy & Transparency
 
-```text
-pdf-tts/
-├── LICENSE                          GPL-3.0
-├── README.md
-├── build.gradle.kts
-├── settings.gradle.kts
-├── gradle.properties                pdftts.abis: CPU architectures to package
-├── gradle/
-│   ├── libs.versions.toml           all dependency versions
-│   └── wrapper/                     Gradle 8.14.3
-├── gradlew, gradlew.bat
-├── scripts/
-│   └── make_test_pdfs.py            regenerates the PDF test fixtures (reportlab)
-└── app/
-    ├── build.gradle.kts             fetchNativeLibs task, asset filtering, R8
-    ├── proguard-rules.pro           keeps JNI-bound classes in release builds
-    ├── libs/                        native AARs, downloaded by Gradle
-    └── src/
-        ├── main/
-        │   ├── AndroidManifest.xml
-        │   ├── java/io/github/pdftts/
-        │   │   ├── PdfTtsApplication.kt         Application + AppContainer (manual DI)
-        │   │   ├── data/
-        │   │   │   ├── DocumentRepository.kt    current document: open, extract, segment
-        │   │   │   └── Settings.kt              voice, speed, last document, reading positions
-        │   │   ├── pdf/
-        │   │   │   └── PdfTextExtractor.kt      PdfBox-Android extraction and error handling
-        │   │   ├── text/
-        │   │   │   ├── PdfTextCleaner.kt        line re-flow, de-hyphenation, header removal
-        │   │   │   ├── SentenceSegmenter.kt     sentence split, length cap, Segment model
-        │   │   │   └── SpeechNormalizer.kt      abbreviations, URLs, citations to speakable text
-        │   │   ├── tts/
-        │   │   │   ├── VoiceCatalog.kt          voice packs: URLs, speakers, licences
-        │   │   │   ├── VoiceRepository.kt       resumable download, import, delete
-        │   │   │   ├── VoiceArchiveExtractor.kt safe .tar.bz2 extraction
-        │   │   │   ├── EspeakDataInstaller.kt   unpacks English espeak data
-        │   │   │   ├── Phonemizer.kt            text to IPA via piper-phonemize
-        │   │   │   └── SpeechEngine.kt          sherpa-onnx wrapper for Piper and Kokoro
-        │   │   ├── playback/
-        │   │   │   ├── ReaderPlayer.kt          synth-to-audio pipeline and controls
-        │   │   │   ├── PcmAudioOutput.kt        AudioTrack streaming, audible-sentence tracking
-        │   │   │   ├── AudioFocusHelper.kt      pause/resume around calls and other audio
-        │   │   │   └── PlaybackService.kt       foreground service, notification, MediaSession
-        │   │   └── ui/
-        │   │       ├── MainActivity.kt
-        │   │       ├── MainViewModel.kt
-        │   │       ├── ReaderScreen.kt          text view, progress, transport, voice, speed
-        │   │       ├── VoicesScreen.kt          download, import, delete voices
-        │   │       └── theme/Theme.kt
-        │   └── res/                             vector icons, launcher icon, strings, theme
-        └── test/
-            ├── java/io/github/pdftts/
-            │   ├── text/                        PdfPipelineTest, cleaner, segmenter, normalizer
-            │   └── tts/                         archive extractor, voice catalog
-            └── resources/pdf/                   two_column_paper.pdf, long_book.pdf, scanned.pdf
-```
+ListenNote is designed to be offline-first and private. Here is **every** place data stays local or touches the network:
 
-## Setup
+- **What stays on your device:** all PDFs, extracted articles, rewritten scripts, synthesized audio cache, bookmarks, reading positions, and settings. There are **no accounts, no analytics SDKs, no crash-reporting trackers, no ads, and no cloud LLM/TTS calls**.
+- **The only network requests the app makes:**
+  1. **When you share a web URL:** ListenNote fetches that page directly from the website (the site sees your IP address and a standard mobile Chrome `User-Agent` header).
+  2. **When you tap Download in Voices & AI:** downloads open/ungated voice packs from GitHub Releases (`k2-fsa/sherpa-onnx`) or LLM weights from Hugging Face (`litert-community`). You can also import `.tar.bz2` / `.litertlm` files offline for zero downloads.
+- **No background network usage:** charging-only pre-rendering uses Android's built-in `JobScheduler` with `NETWORK_TYPE_NONE` (100% offline, pauses when unplugged, on Play, or under severe heat).
+- **Signing transparency:** release builds currently use the standard debug signing key for easy sideloading; a dedicated release keystore should be configured before public store distribution.
 
-### Requirements
+---
 
-- JDK 17 or newer (Android Studio's bundled JDK works)
-- Android SDK Platform 36: Android Studio Narwhal 2025.1.3 or newer, or `sdkmanager "platforms;android-36" "build-tools;36.0.0"`
-- Internet for the first build only (Gradle dependencies and the two native AARs from GitHub)
+## How to Install (APK)
 
-### Build
+1. Download or transfer `app-release.apk` (`~25 MB`, Android 8.0+ / `arm64-v8a`) to your phone.
+2. Tap the APK file in **Files** (allow **Install unknown apps** if Android prompts once).
+3. Open **ListenNote → Voices & AI**:
+   - Download **Kokoro v1.0** (`126 MB`, best natural quality) or a fast **Piper** voice (`64 MB`, best for instant uncached reading on older phones).
+   - *(Optional)* Download the recommended on-device LLM for your RAM tier to unlock AI-powered **Smart** and **Briefing** modes.
+4. Open a PDF inside ListenNote, or share any web link/text from your browser to **ListenNote**.
 
-In Android Studio: open the `pdf-tts` folder, let Gradle sync, then **Run** or
-**Build → Build APK(s)**. If sync reports missing `app/libs/*.aar`, run the
-`fetchNativeLibs` task once (Gradle panel → app → setup) and sync again.
+> **Updating later:** Always install a newer APK **right on top** (never uninstall first), or your downloaded voice packs, LLM weights, and saved offline queue will be deleted.
 
-From the command line:
+### Build from Source
 
 ```bash
-git clone https://github.com/n30dyn4m1c/pdf-tts.git
-```
+# Run unit tests (75 JVM tests)
+./gradlew testDebugUnitTest
 
-```bash
-cd pdf-tts
-```
+# Build ARM64 release APK (~25 MB)
+./gradlew assembleRelease -Ppdftts.abis=arm64-v8a
 
-Skip this if `ANDROID_HOME` is already set:
-
-```bash
-echo "sdk.dir=$HOME/Android/Sdk" > local.properties
-```
-
-Release APK (R8-optimized, signed with the debug key so it installs as-is):
-
-```bash
-./gradlew assembleRelease
-```
-
-Install on a connected phone:
-
-```bash
+# Install / update over USB (keeps all downloaded models)
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-Run the unit tests:
+Requires **JDK 17+** and **Android SDK Platform 36**. First build fetches SHA-256-verified native AARs (`sherpa-onnx` and `piper-phonemize`) automatically into `app/libs/` (git-ignored).
 
-```bash
-./gradlew testDebugUnitTest
-```
+---
 
-### Get a voice (one time)
+## Models & Voice Packs
 
-The APK ships without voice models. Either:
+### On-Device LLMs (`.litertlm`, Open/Ungated on Hugging Face)
 
-- **In the app:** **Voices** → **Download** (for example Lessac or Ryan), or
-- **Offline:** download a pack on a computer, copy it to the phone, then **Voices → Import voice from file…**. Don't extract it first.
+| RAM Tier | Model | Download | Notes |
+|---|---|---:|---|
+| 2–4 GB | `Qwen 3 0.6B (INT4)` | `331 MB` | Fast no-think model, runs CPU-first |
+| 6 GB | `Qwen 3.5 0.8B (4/8-bit)` | `464 MB` | Lightweight daily driver |
+| 8 GB | `Qwen 3 1.7B (INT4)` | `932 MB` | Balanced math, code, and prose |
+| 12 GB+ | `Gemma 4 E2B IT` | `2.5 GB` | Flagship pick (mixed-bit + speculative decoding) |
+| 8–12 GB+ | `Qwen 3.5 2B (INT8)` | `2.0 GB` | Text-only alternative |
+| 12 GB+ | `Qwen 3.5 4B (INT4)` | `2.5 GB` | Text-only 4B experimental alternative |
 
-```bash
-curl -LO https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium.tar.bz2
-```
+### Voice Packs (`sherpa-onnx` Releases)
 
-Then: **Open PDF** → **Play**.
+| Pack | Voices | Size | License |
+|---|---|---:|---|
+| **Kokoro v1.0** *(recommended)* | 28 US/UK English | `126 MB` | Apache-2.0 |
+| **Kokoro v1.1** | 3 new English (pairs with v1.0) | `140 MB` | Apache-2.0 |
+| **Kokoro v0.19** *(legacy)* | 11 US/UK English | `99 MB` | Apache-2.0 |
+| **Piper Lessac / Ryan / Kristin / John / Norman / Alba** | 6 medium English packs | `64 MB` each | See in-app labels |
+| **Piper Cori** | British English (high quality) | `110 MB` | Public domain |
 
-## Configuration
+---
 
-### Voice packs
+## Known Limitations
 
-All files are on the sherpa-onnx `tts-models` release:
-`https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/<file>`
+- **Scanned (image-only) PDFs** are detected and reported, but OCR is not implemented yet.
+- **Paywalled / bot-blocked sites (`HTTP 403`)** cannot be fetched directly — select the article text in your browser and share or paste it into **Link or Text**.
+- **Uncached Kokoro on older CPUs** synthesizes slower than real time (`~5× RTF` on Snapdragon 665); use Piper for instant live playback or enable **Pre-render while charging** for effortless Kokoro listening.
+- **Highlighting** is per-sentence (word-level highlighting is planned).
 
-| Pack | Voice | File | Size | Data licence |
-|---|---|---|---|---|
-| Lessac (default) | US, female | `vits-piper-en_US-lessac-medium.tar.bz2` | 64 MB | Blizzard 2013, non-commercial |
-| Ryan | US, male | `vits-piper-en_US-ryan-medium.tar.bz2` | 64 MB | CC BY-NC-SA 4.0 |
-| Kristin | US, female | `vits-piper-en_US-kristin-medium.tar.bz2` | 64 MB | Public domain |
-| John | US, male | `vits-piper-en_US-john-medium.tar.bz2` | 64 MB | Public domain |
-| Norman | US, male | `vits-piper-en_US-norman-medium.tar.bz2` | 64 MB | Public domain |
-| Cori | British, female, high quality | `vits-piper-en_GB-cori-high.tar.bz2` | 110 MB | Public domain |
-| Alba | Scottish, female | `vits-piper-en_GB-alba-medium.tar.bz2` | 64 MB | CC BY 4.0 |
-| Kokoro | 11 voices, US and British | `kokoro-int8-en-v0_19.tar.bz2` | 99 MB | Apache-2.0 |
+---
 
-To add another sherpa-onnx English Piper voice, add a `piper(...)` entry to `VoiceCatalog.packs`
-using the archive's folder name (for example `en_US-amy-medium`).
+## Roadmap
 
-### Build options
+See **[ROADMAP.md](ROADMAP.md)** for the full checklist. Planned upcoming releases:
 
-| Setting | Where | Default | Effect |
-|---|---|---|---|
-| `pdftts.abis` | `gradle.properties` or `-P` | `arm64-v8a,armeabi-v7a,x86_64` | CPU architectures packaged. Release APK is about 42 MB with all three, 19.5 MB with `arm64-v8a` only |
-| `signingConfig` | `app/build.gradle.kts` | debug key | Replace with your own keystore before sharing a build |
+- **Sleep Timer** (`15 / 30 / 45 min / End of section`) and **Bluetooth / earbud quick-bookmark**
+- **Narrator style presets** (*Clean News*, *Deep Study Paper*, *5-Min Briefing*, *ELI5*)
+- **In-app WebView fallback** for JS-rendered / bot-blocked sites & **offline OCR** for scanned PDFs
+- **Export Briefing + bookmarks** (Markdown / audio), **folders/tags**, and **word-level karaoke highlighting**
+- **SHA-256 weight verification**, **in-app keep-data update reminder**, and **release keystore signing**
 
-## Notes
+---
 
-**Limitations**
+## License & Attribution
 
-- Scanned (image-only) PDFs have no text layer: they are detected and reported, but there is no OCR
-- Unusual layouts (magazines, text boxes, tables, footnotes) can still read out of order; tables and equations are read as plain text
-- espeak-ng rules can mispronounce rare names and acronyms
-- Kokoro can't keep up in real time on mid-range phones; use a Piper voice there
-- A loaded voice uses about 100–200 MB of native memory; it is freed when the app is idle in the background
-- Very large PDFs are fully extracted before playback starts
-- Highlighting is per sentence, not per word
+Licensed under the **[GNU General Public License v3.0](LICENSE)** (matches statically linked `espeak-ng` inside `piper-phonemize`).
 
-**Verification**
-
-The debug and release builds succeed, lint reports no errors, and 30 JVM unit tests pass, including
-end-to-end PDF tests on the generated fixtures. The phonemize → sherpa-onnx pipeline was checked on
-desktop with the same library versions. The app has not yet been run on a phone or emulator.
-
-**Roadmap**
-
-- On-device OCR for scanned PDFs (Tesseract)
-- Start playback while extraction continues; cache extracted text
-- Voice downloads via WorkManager
-- Media3 `MediaSessionService`, word-level highlighting, PDF outline navigation, sleep timer
-
-## License
-
-This project is licensed under the [GNU General Public License v3.0](LICENSE).
-GPL-3.0 matches espeak-ng, which piper-phonemize statically includes. Voice models keep their own
-licences, listed above and in the app.
-
-| Component | Licence |
-|---|---|
-| sherpa-onnx, ONNX Runtime | Apache-2.0, MIT |
-| piper-phonemize, espeak-ng | MIT, GPL-3.0 |
-| PdfBox-Android, Apache Commons Compress | Apache-2.0 |
-| AndroidX, Jetpack Compose, Kotlin coroutines | Apache-2.0 |
-
-## Author
-
-**Neo Malesa** — [n30dyn4m1c](https://github.com/n30dyn4m1c)
+- Built on the open-source **[`pdf-tts`](https://github.com/n30dyn4m1c/pdf-tts)** foundation by **Neo Malesa** (`n30dyn4m1c`).
+- Core libraries: `sherpa-onnx` (Apache-2.0), `ONNX Runtime` (MIT), `piper-phonemize` (MIT), `espeak-ng` (GPL-3.0), `LiteRT-LM` (Apache-2.0), `PdfBox-Android` (Apache-2.0), `Jsoup` (MIT), `Apache Commons Compress` (Apache-2.0), AndroidX & Jetpack Compose (Apache-2.0).
+- Voice packs and LLM weights retain their own upstream licenses, displayed inside **Voices & AI**.

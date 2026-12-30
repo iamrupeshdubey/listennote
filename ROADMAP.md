@@ -1,6 +1,6 @@
 # ListenNote — Roadmap & Upcoming Features
 
-Notes captured after testing on the Android emulator, OnePlus 15 (16 GB RAM), and Moto G8 Plus (4 GB RAM). Items marked `[x]` are already shipped on `autoresearch/baseline`.
+Notes captured after real-device testing on budget (4 GB RAM) and flagship (16 GB RAM) Android phones plus the emulator. Items marked `[x]` are already shipped.
 
 ---
 
@@ -12,7 +12,7 @@ Notes captured after testing on the Android emulator, OnePlus 15 (16 GB RAM), an
 - [x] **True Chunk-by-Chunk LLM → TTS Streaming**
   - Smart mode streams completed chunks straight into the player while the remaining chunks polish in the background.
 - [x] **Persistent Disk Cache & Cache-First Lazy Playback**
-  - Bounded 250 MB lossless 16-bit PCM disk cache with instant cold-Play (`195 ms` post-tap on Moto G8 Plus), lazy engine loading, 2-minute paused auto-release, and GPU draw-only `MiniWaveform`.
+  - Bounded 250 MB lossless 16-bit PCM disk cache with instant cold-Play (`195 ms` post-tap on Snapdragon 665), lazy engine loading, 2-minute paused auto-release, and GPU draw-only `MiniWaveform`.
 
 ## 2. Models & AI Flexibility
 - [x] **Side-by-Side Qwen vs. Gemma Options per RAM Tier**
@@ -25,6 +25,8 @@ Notes captured after testing on the Android emulator, OnePlus 15 (16 GB RAM), an
   - Add SHA-256 / size integrity verification. *(Storage readout and 1-tap Clear Audio Cache button are already shipped in **Voices & AI**.)*
 
 ## 3. Extraction Quality (Web & PDF)
+- [x] **Site-Agnostic Extraction & Eyes-Free Audiobook Formatting**
+  - Structural link-density filtering, double-escaped HTML entity decoding, glued heading/reference tail stripping, footnote superscript removal, universal newsletter/social-bio stripping, ordinalized list steps (`First, ... Second, ...`), hyphenated magnitude range normalization, and compact `0.6B–0.8B` prompts.
 - [ ] **In-App WebView Fallback for Bot-Blocked Sites**
   - When a site returns `HTTP 403` or requires JS rendering (some financial/news sites), let the user open the article in a mini reader WebView once and extract the rendered DOM directly (respecting logins/paywalls).
 - [ ] **On-Device OCR for Scanned PDFs**
@@ -47,9 +49,10 @@ Notes captured after testing on the Android emulator, OnePlus 15 (16 GB RAM), an
 - [ ] **Real Keystore Signing Config**
   - Replace the default debug signing key with a proper release keystore before distributing to students.
 
-## 5. Why the Current 4 Models Were Picked (Quick Reference)
+## 5. Why the Current Model Catalog Was Picked (Quick Reference)
 Every listed model is **open/ungated** (`gated=False`) on Hugging Face `litert-community` in `.litertlm` format—no login token needed:
-- **2–4 GB RAM:** `Qwen 3 0.6B INT4 No-Think` (331 MB) — smallest reliable open no-think model.
+- **2–4 GB RAM:** `Qwen 3 0.6B INT4 No-Think` (331 MB) — smallest reliable open no-think model (runs CPU-first).
 - **6 GB RAM:** `Qwen 3.5 0.8B` (464 MB) — tightest modern 4/8-bit open model under ~1 GB RAM.
 - **8 GB RAM:** `Qwen 3 1.7B INT4` (932 MB) — strong math/code quality under 1 GB file size.
-- **12 GB+ RAM:** `Gemma 4 E2B IT` (2.3 GB) — most-downloaded open 2B-class `.litertlm` model on Hugging Face (~2.2M downloads). `Qwen 3.5 2B` (2.0 GB) is a great future side-by-side option.
+- **12 GB+ RAM:** `Gemma 4 E2B IT` (2.5 GB) — proven fastest & best balance on flagship phones (mixed 2/4/8-bit + speculative decoding).
+- **Side-by-side alternatives:** `Qwen 3.5 2B (INT8)` (2.0 GB) and `Qwen 3.5 4B (INT4)` (2.5 GB) text-only options for comparing families.

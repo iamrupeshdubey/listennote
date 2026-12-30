@@ -17,7 +17,20 @@ build/
 .DS_Store
 .kotlin/
 
-# Signing material must never be committed
+# Signing material & secrets must never be committed
 *.jks
 *.keystore
 keystore.properties
+*.p12
+*.pem
+.env
+.env.*
+*.env
+
+# Local agent/editor scratch & profiling dumps
+.superpowers/
+*.log
+*.hprof
+*.trace
+output/
+captures/
